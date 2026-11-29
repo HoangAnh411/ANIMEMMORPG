@@ -1,4 +1,4 @@
-﻿# ANIMEMMORPG — ROADMAP UNREAL ENGINE
+# ANIMEMMORPG — ROADMAP UNREAL ENGINE
 
 ## 1. Mục tiêu và hiện trạng
 
@@ -134,16 +134,18 @@ Cổng: luật Description được kiểm chứng trên Unreal (G02 A–E chỉ
 
 Phụ thuộc: U03.
 
-**Trạng thái hiện hành: U04-A và U04-B ACCEPTED về kỹ thuật.** A được nghiệm thu tại `50b738506f210a9c3de94c091826c7c8c2f6d49a`, binary `b35ef63c7e9ffdfbb4088544350317a8f958723c`; [Acceptance A](U04/ACCEPTANCE-A.md). B được reviewer chấp nhận tại **`251335895394c5ddb260d875a05d26462fbd1d70`**, native/binary **`8cbcb6a6d6dfc4e29bff8731a6aaab187f887cb4`**, analyzer entry-4; [Acceptance B](U04/ACCEPTANCE-B.md), [report tổng hợp](U04/R1b/Continuation/REPORT.md), [matrix69 PASS](U04/R1b/Continuation/MATRIX.csv). Đủ21 ô FPS thực30/60/120 theo profile Solo1280×720/internal50 và cadence game-thread collector entry;21 video minh họa riêng. Người dùng giao khép tài liệu, merge/push và xác minh main ngày2026-11-20. Commit khép không phải source binary mới; không chạy lại build/tests/game hoặc tác động Editor. Giữ nguyên mọi batch halted/FAIL/INVALID và evidence lịch sử. Không chứng nhận1080p/60FPS sản phẩm, GPU present/scanout, Server đóng gói, profiling C hoặc soak D. **C/D chưa triển khai; reviewer sẽ khảo sát và lập kế hoạch C.**
+**Kết luận trình duyệt: U04 hoàn thành theo phạm vi điều chỉnh; C2 hoãn.** Người dùng duyệt giữ Build-03 và chuyển mục tiêu tối ưu sang backlog. Toàn U04 vẫn là INCOMPLETE cho đến khi commit được review, tích hợp và xác minh trên remote main. U05 chưa mở. [Hồ sơ khép và backlog C2](U04/CLOSURE.md)
+
+**Mốc lịch sử khi khép A/B.** A được nghiệm thu tại `50b738506f210a9c3de94c091826c7c8c2f6d49a`, binary `b35ef63c7e9ffdfbb4088544350317a8f958723c`; [Acceptance A](U04/ACCEPTANCE-A.md). B được reviewer chấp nhận tại **`251335895394c5ddb260d875a05d26462fbd1d70`**, native/binary **`8cbcb6a6d6dfc4e29bff8731a6aaab187f887cb4`**, analyzer entry-4; [Acceptance B](U04/ACCEPTANCE-B.md), [report tổng hợp](U04/R1b/Continuation/REPORT.md), [matrix69 PASS](U04/R1b/Continuation/MATRIX.csv). Đủ21 ô FPS thực30/60/120 theo profile Solo1280×720/internal50 và cadence game-thread collector entry;21 video minh họa riêng. Người dùng giao khép tài liệu, merge/push và xác minh main ngày2026-11-20. Commit khép không phải source binary mới; không chạy lại build/tests/game hoặc tác động Editor. Giữ nguyên mọi batch halted/FAIL/INVALID và evidence lịch sử. Không chứng nhận1080p/60FPS sản phẩm, GPU present/scanout, Server đóng gói, profiling C hoặc soak D. **C/D chưa triển khai; reviewer sẽ khảo sát và lập kế hoạch C.**
 
 - [x] U04.01 Hồi quy luật/tích hợp/camera/input dưới tải trong phạm vi A đã nghiệm thu, giữ mọi lượt fail.
 - [x] U04.02 Build đúng nguồn/hash; input Windows, xác nhận đúng map/player/tick trước đo trong phạm vi A đã nghiệm thu.
 - [x] U04.03 FPS thực 30/60/120: đi/sprint 50/70 m trong 10 giây mô phỏng sau tăng tốc (±0,5 m), né 3 m ±0,05 m; combo 1,45 giây/220 damage với fixture riêng tắt crit — ACCEPTED trong profile/cadence B đã review.
-- [ ] U04.04 Profiler CPU/GPU/cấp phát, 1/10/40 mục tiêu × 1/3 hurtbox, kiểm chứng counter, tách warmup/debug.
-- [ ] U04.05 Combat thực ≥10 phút, 10 Retry, 5 vòng map, Alt-Tab giữ input, Quit/mở lại settings, nghe/xem trực tiếp.
-- [ ] U04.06 XML/log/CSV/profile/video/checksum, phân biệt phương pháp, giữ dữ liệu người dùng — đã áp dụng/nghiệm thu cho A/B; tiếp tục bắt buộc với C/D, chưa khép toàn U04.
+- [x] U04.04 Profiling CPU/GPU/cấp phát C1 ACCEPTED trên Build-03. Tối ưu C2 DEFERRED theo quyết định điều chỉnh phạm vi.
+- [x] U04.05 D ACCEPTED 6/6. Map, Combat, Focus, Settings và Media trên Build-03. Retry 10/10 trên binary chẩn đoán `2881dbf`.
+- [x] U04.06 Hồ sơ theo từng binary đã đối soát. Phạm vi hash và giới hạn truy cập raw gốc A/B được ghi trong [hồ sơ khép](U04/CLOSURE.md).
 
-Bàn giao theo thứ tự: A — U04.01–02 xác minh binary/hồi quy; B — U04.03 tính đúng ở các FPS; C — U04.04 profiling và sửa điểm nghẽn; D — U04.05 soak/input/vòng map. U04.06 áp dụng mỗi đợt, giữ cả lượt fail. Benchmark 40 mục tiêu/hurtbox đo truy vấn combat, không chứng minh tải 40 người chơi/server. Ghi cấu hình máy và FPS đo thực; không đạt FPS yêu cầu thì báo thiếu bằng chứng, không thay bằng giá trị cap.
+Kế hoạch bàn giao ban đầu: A — U04.01–02 xác minh binary/hồi quy; B — U04.03 tính đúng ở các FPS; C — U04.04 profiling và sửa điểm nghẽn; D — U04.05 soak/input/vòng map. U04.06 áp dụng mỗi đợt, giữ cả lượt fail. Benchmark 40 mục tiêu/hurtbox đo truy vấn combat, không chứng minh tải 40 người chơi/server. Ghi cấu hình máy và FPS đo thực; không đạt FPS yêu cầu thì báo thiếu bằng chứng, không thay bằng giá trị cap.
 
 Cổng: không lỗi chặn gameplay; số đo đạt trên binary thực. Cap/filename/vòng lặp mô phỏng/soak đứng menu không thay bằng chứng gameplay. Mạng cơ bản đã thử từ U01–U03; qua U04 mới nghiệm thu ma trận mạng xấu U05.
 
