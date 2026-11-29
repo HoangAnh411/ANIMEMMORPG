@@ -134,7 +134,7 @@ Cổng: luật Description được kiểm chứng trên Unreal (G02 A–E chỉ
 
 Phụ thuộc: U03.
 
-**Kết luận trình duyệt: U04 hoàn thành theo phạm vi điều chỉnh; C2 hoãn.** Người dùng duyệt giữ Build-03 và chuyển mục tiêu tối ưu sang backlog. Toàn U04 vẫn là INCOMPLETE cho đến khi commit được review, tích hợp và xác minh trên remote main. U05 chưa mở. [Hồ sơ khép và backlog C2](U04/CLOSURE.md)
+**U04 đã hoàn thành theo phạm vi điều chỉnh tại 070c43e; Build-03 là bản bàn giao; C2 hoãn (DEFERRED).** U05 chưa mở. [Hồ sơ khép và backlog C2](U04/CLOSURE.md)
 
 **Mốc lịch sử khi khép A/B.** A được nghiệm thu tại `50b738506f210a9c3de94c091826c7c8c2f6d49a`, binary `b35ef63c7e9ffdfbb4088544350317a8f958723c`; [Acceptance A](U04/ACCEPTANCE-A.md). B được reviewer chấp nhận tại **`251335895394c5ddb260d875a05d26462fbd1d70`**, native/binary **`8cbcb6a6d6dfc4e29bff8731a6aaab187f887cb4`**, analyzer entry-4; [Acceptance B](U04/ACCEPTANCE-B.md), [report tổng hợp](U04/R1b/Continuation/REPORT.md), [matrix69 PASS](U04/R1b/Continuation/MATRIX.csv). Đủ21 ô FPS thực30/60/120 theo profile Solo1280×720/internal50 và cadence game-thread collector entry;21 video minh họa riêng. Người dùng giao khép tài liệu, merge/push và xác minh main ngày2026-11-20. Commit khép không phải source binary mới; không chạy lại build/tests/game hoặc tác động Editor. Giữ nguyên mọi batch halted/FAIL/INVALID và evidence lịch sử. Không chứng nhận1080p/60FPS sản phẩm, GPU present/scanout, Server đóng gói, profiling C hoặc soak D. **C/D chưa triển khai; reviewer sẽ khảo sát và lập kế hoạch C.**
 

@@ -1,6 +1,6 @@
 ﻿# Hồ sơ khép U04
 
-**Kết luận trình duyệt: U04 hoàn thành theo phạm vi điều chỉnh; C2 hoãn.** Người dùng duyệt giữ Build-03 và chuyển mục tiêu tích hợp một tối ưu đạt cổng A/B sang backlog. Trạng thái toàn U04 vẫn là INCOMPLETE cho đến khi reviewer duyệt commit, tích hợp và xác minh trên remote main. U05 chưa mở. [Roadmap](../ROADMAP.md)
+**U04 đã hoàn thành theo phạm vi điều chỉnh tại 070c43e; Build-03 là bản bàn giao; C2 hoãn (DEFERRED).** U05 chưa mở. [Roadmap](../ROADMAP.md)
 
 | Cổng | Quyết định và phạm vi bằng chứng |
 |---|---|
