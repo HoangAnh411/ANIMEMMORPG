@@ -1,5 +1,6 @@
 #if WITH_DEV_AUTOMATION_TESTS
 #include "Misc/AutomationTest.h"
+#include "Misc/ScopeExit.h"
 #include "Tests/AutomationCommon.h"
 #include "Algo/Reverse.h"
 #include "U03/U03Encounter.h"
@@ -21,6 +22,14 @@ struct FU03C2Access
     static bool Stale(UU02CollisionWorld* C,U02::FHitCandidate H){return C->ResolveHit(H);}
     static FTimelineModel* Model(AU01Character* C){return C->Combat->Model.Get();}
     static uint64 Watermark(AU01Character* C){return C->Combat->AdmissionWatermark;}
+    static int32 Queued(AU01Character* C){return C->Combat->QueuedIntents.Num();}
+    static double Clock(UU02CollisionWorld* C){return C->SimulationTime;}
+    static void QueueAt(AU01Character* C, ECommand Command, uint64 Sequence, double At)
+    {
+        C->Combat->SubmitCombatIntent(Command,Sequence,At,180.);
+        check(!C->Combat->QueuedIntents.IsEmpty());
+        C->Combat->QueuedIntents.Last().Receive=At;
+    }
     static void Capture(UU02CollisionWorld* C,double At){C->Capture(At);}
     static void Control(AU01Character* C,bool Playing,U02::FLifeId Life){C->Combat->ServerControlPlaying_Implementation(Playing,Life.Pawn,Life.Generation);}
     static void Identity( AU01Character* C,FGuid Id)
@@ -276,6 +285,196 @@ bool FC2WorldLogout::RunTest(const FString&)
     TestFalse(TEXT("old pending source cannot damage after disconnect"),FU03C2Access::Stale(W.Collision,Stale));
     const int32 HP=W.Player->Vital->GetSnapshot().HP;W.Run(.8);
     TestEqual(TEXT("disconnected Monster emits no later hit"),W.Player->Vital->GetSnapshot().HP,HP);
+    return true;
+}
+namespace
+{
+struct FLockReplayMoveAccess : UU01CharacterMovement
+{
+    static void SetMove(UU01CharacterMovement& Motor, FCharacterNetworkMoveData* Move)
+    {
+        const auto Setter = &FLockReplayMoveAccess::SetCurrentNetworkMoveData;
+        (Motor.*Setter)(Move);
+    }
+};
+
+void ReplayControl(AU01Character* Pawn, float Timestamp, bool bLocked = true)
+{
+    auto* Motor = Pawn->GetU01Movement();
+    FCharacterNetworkMoveData Move;
+    Move.TimeStamp = Timestamp;
+    Move.NetworkMoveType = FCharacterNetworkMoveData::ENetworkMoveType::NewMove;
+    FLockReplayMoveAccess::SetMove(*Motor,&Move);
+    Motor->UpdateFromCompressedFlags(bLocked ? FSavedMove_Character::FLAG_Custom_2 : 0);
+    FLockReplayMoveAccess::SetMove(*Motor,nullptr);
+}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FU05AuthorityLockReplay,"AnimeMMORPG.U05.AuthorityProgress.LockReplay",C2WorldFlags)
+bool FU05AuthorityLockReplay::RunTest(const FString&)
+{
+    const uint8 Control = uint8(EU01MotorLock::Control);
+    {
+        FC2World W;
+        auto* Pawn = W.Player;
+        auto* Combat = Pawn->Combat.Get();
+        ReplayControl(Pawn, .5f, false);
+        int32 Barriers = 0;
+        Combat->BeforeActionMutation.BindLambda([&](double At)
+        {
+            ++Barriers;
+            W.Collision->DrainAt(At);
+        });
+        ON_SCOPE_EXIT { Combat->BeforeActionMutation.Unbind(); };
+        const auto Before = Combat->GetCombatSnapshot();
+        const auto Watermark = FU03C2Access::Watermark(Pawn);
+        const uint8 UnlockedMask = Pawn->GetU01Movement()->GetLockMask();
+
+        ReplayControl(Pawn, 1.f);
+        TestEqual(TEXT("first Control transition discards and enters real barrier"),Barriers,1);
+        for (const float MoveTime : {2.f,3.f,4.f}) ReplayControl(Pawn, MoveTime);
+        TestEqual(TEXT("clean replay made zero additional calls to real barrier"),Barriers,1);
+        TestEqual(TEXT("clean replay retains mask"),Pawn->GetU01Movement()->GetLockMask(),uint8(UnlockedMask|Control));
+        TestEqual(TEXT("clean replay retains watermark"),FU03C2Access::Watermark(Pawn),Watermark);
+        TestEqual(TEXT("clean replay retains action"),Combat->GetCombatSnapshot().ActionSequence,Before.ActionSequence);
+        TestEqual(TEXT("clean replay retains charge"),Combat->GetCombatSnapshot().DodgeCharges,Before.DodgeCharges);
+        TestFalse(TEXT("clean replay has no guard"),FU03C2Access::Model(Pawn)->Defense().bGuard);
+        AddInfo(FString::Printf(TEXT("U05LockReplay stage=clean moves=4 barriers=%d watermark=%llu pawn=%s life=%llu"),
+            Barriers,Watermark,*Before.PawnId.ToString(),Before.LifeGeneration));
+
+        constexpr uint64 Command = 70;
+        Combat->SubmitCombatIntent(ECommand::Attack,Command,W.GetTestWorld()->GetTimeSeconds(),180.);
+        TestEqual(TEXT("new command is queued while locked"),FU03C2Access::Queued(Pawn),1);
+        ReplayControl(Pawn, 5.f);
+        TestEqual(TEXT("new queue work reaches real barrier"),Barriers,2);
+        TestEqual(TEXT("locked queue consumed"),FU03C2Access::Queued(Pawn),0);
+        TestEqual(TEXT("locked queue raises actual watermark"),FU03C2Access::Watermark(Pawn),Command);
+        TestEqual(TEXT("locked queued attack rejected"),Combat->GetAdmission().Admission,uint8(EAdmission::Locked));
+        W.Run(.18);
+        TestEqual(TEXT("discarded command never creates later action"),Combat->GetCombatSnapshot().ActionSequence,Before.ActionSequence);
+        AddInfo(FString::Printf(TEXT("U05LockReplay stage=queue command=%llu watermark=%llu verdict=%u barriers=%d"),
+            Command,FU03C2Access::Watermark(Pawn),Combat->GetAdmission().Admission,Barriers));
+
+        ReplayControl(Pawn, 6.f, false);
+        TestFalse(TEXT("unlock clears Control"),(Pawn->GetU01Movement()->GetLockMask() & Control)!=0);
+        ReplayControl(Pawn, 7.f);
+        TestEqual(TEXT("re-lock enters barrier"),Barriers,3);
+        const auto LifeBeforeReset = Pawn->Vital->GetLife();
+        TestTrue(TEXT("fixture resets both model and vital life"),Combat->ResetEncounterCombat(FU03C2Access::Model(Pawn)->Time()));
+        TestEqual(TEXT("new vital generation"),Pawn->Vital->GetLife().Generation,LifeBeforeReset.Generation+1);
+        ReplayControl(Pawn, 8.f);
+        TestEqual(TEXT("first compressed Control in new life enters barrier"),Barriers,4);
+        ReplayControl(Pawn, 9.f);
+        TestEqual(TEXT("further clean replay in new life skips"),Barriers,4);
+        AddInfo(FString::Printf(TEXT("U05LockReplay stage=relock barriers=%d mask=%u oldLife=%llu newLife=%llu"),
+            Barriers,Pawn->GetU01Movement()->GetLockMask(),LifeBeforeReset.Generation,Pawn->Vital->GetLife().Generation));
+    }
+    for (const bool bTestDodge : {false,true})
+    {
+        FC2World W;
+        auto* Pawn = W.Player;
+        auto* Combat = Pawn->Combat.Get();
+        auto* Model = FU03C2Access::Model(Pawn);
+        ReplayControl(Pawn, 1.f);
+        FAdmissionContext Context;
+        Context.bDefenseEnabled = Context.bDodgeEnabled = true;
+        TArray<FActiveInterval> Intervals;
+        const auto Command = bTestDodge ? ECommand::Dodge : ECommand::Guard;
+        const auto First = Model->SubmitBatchUnopposed({{1,Model->GetLife(),Command,Model->Time(),180.}},Context,Intervals);
+        if (!TestTrue(TEXT("setup admits actual model state"),First.Num()==1 && First[0].Result==EAdmission::Accepted)) return false;
+        if (bTestDodge)
+        {
+            W.Run(.49);
+            const auto Next = Model->SubmitBatchUnopposed({{2,Model->GetLife(),Command,Model->Time(),180.}},Context,Intervals);
+            if (!TestTrue(TEXT("setup creates a pending dodge"),Next.Num()==1 && Next[0].Result==EAdmission::Queued && Model->GetPendingDodge().IsSet())) return false;
+        }
+        else
+        {
+            Model->DropGuardCurrent();
+            TestTrue(TEXT("setup has only held guard, active guard down"),Model->Defense().bGuardHeld && !Model->Defense().bGuard);
+        }
+        int32 Barriers = 0;
+        Combat->BeforeActionMutation.BindLambda([&](double At)
+        {
+            ++Barriers;
+            W.Collision->DrainAt(At);
+        });
+        ON_SCOPE_EXIT { Combat->BeforeActionMutation.Unbind(); };
+        const auto DodgeBefore = Model->Dodge();
+        ReplayControl(Pawn, 2.f);
+        TestEqual(TEXT("pending dodge or held guard must run barrier"),Barriers,1);
+        TestFalse(TEXT("pending dodge removed"),Model->GetPendingDodge().IsSet());
+        TestEqual(TEXT("held guard retains release requirement"),Model->Defense().bGuardHeld,!bTestDodge);
+        W.Run(.18);
+        TestEqual(TEXT("removed pending dodge does not become an action"),Model->Dodge().Sequence,DodgeBefore.Sequence);
+        TestEqual(TEXT("no added dodge charge spent"),Model->Dodge().Charges,DodgeBefore.Charges);
+        AddInfo(FString::Printf(TEXT("U05LockReplay stage=%s barriers=%d dodge=%llu charge=%d guardHeld=%d"),
+            bTestDodge?TEXT("pending_dodge"):TEXT("guard_held"),Barriers,
+            Model->Dodge().Sequence,Model->Dodge().Charges,Model->Defense().bGuardHeld));
+    }
+    for (const bool bBFirst : {false,true})
+    {
+        FC2World W;
+        FU03C2Access::Identity(W.Player,FGuid(1,0,0,1));
+        FU03C2Access::Identity(W.Monster(),FGuid(2,0,0,1));
+        auto* B = W.GetTestWorld()->SpawnActor<AU01Character>(FVector(4000,0,98.15),FRotator::ZeroRotator);
+        auto* OwnerB = W.GetTestWorld()->SpawnActor<AU01PlayerController>();
+        OwnerB->Possess(B);
+        TestTrue(TEXT("B belongs to a different owner"),B->GetController()==OwnerB && OwnerB!=W.PC);
+        ReplayControl(B, 1.f);
+        FU03C2Access::HP(W.Player,100);
+        const double Start = W.GetTestWorld()->GetTimeSeconds(), Contact = Start+.60, PlayerStart = Contact-.16;
+        TestEqual(TEXT("exact shared gameplay timestamp"),PlayerStart+.16,Contact);
+        W.Collision->DrainAt(Start);
+        W.Collision->DrainAt(PlayerStart);
+        W.Player->Combat->SubmitCombatIntent(ECommand::Attack,1,PlayerStart,180.);
+        W.Collision->DrainAt(PlayerStart);
+        TestEqual(TEXT("live player can start the attack before either contact"),W.Player->Combat->GetAdmission().Admission,uint8(EAdmission::Accepted));
+        TestFalse(TEXT("A alive before barrier"),W.Player->Vital->GetSnapshot().bDead);
+        int32 EmptyBarriers = 0;
+        B->Combat->BeforeActionMutation.BindLambda([&](double At)
+        {
+            ++EmptyBarriers;
+            W.Collision->DrainAt(At);
+        });
+        ON_SCOPE_EXIT { B->Combat->BeforeActionMutation.Unbind(); };
+        if (bBFirst) ReplayControl(B, 2.f);
+        FU03C2Access::QueueAt(W.Player,ECommand::Attack,2,Contact);
+        if (!bBFirst) ReplayControl(B, 2.f);
+        TestEqual(TEXT("B skip leaves A intent for actual barrier"),FU03C2Access::Queued(W.Player),1);
+        TestEqual(TEXT("B skip must not advance the shared world"),FU03C2Access::Clock(W.Collision),PlayerStart);
+        TestEqual(TEXT("one clean B move triggers no barrier"),EmptyBarriers,0);
+
+        TArray<U02::FHitId> Observed;
+        const auto Handle = W.Collision->OnGeometryConfirmed.AddLambda([&](const U02::FHitCandidate& Hit)
+        {
+            Observed.Add(Hit.Id);
+            TestEqual(TEXT("neither same-time contact sees command 2 admitted"),W.Player->Combat->GetAdmission().Command,uint64(1));
+            TestEqual(TEXT("observed contact at exact timestamp"),Hit.TimestampSeconds,Contact);
+            AddInfo(FString::Printf(TEXT("U05LockReplay stage=contact bFirst=%d ordinal=%d source=%s sourceLife=%llu action=%llu target=%s targetLife=%llu at=%.17g command=%llu"),
+                bBFirst,Observed.Num(),*Hit.Id.Action.Source.Pawn.ToString(),Hit.Id.Action.Source.Generation,Hit.Id.Action.Sequence,
+                *Hit.Id.Target.Pawn.ToString(),Hit.Id.Target.Generation,Hit.TimestampSeconds,W.Player->Combat->GetAdmission().Command));
+        });
+        W.Collision->DrainAt(Contact);
+        W.Collision->OnGeometryConfirmed.Remove(Handle);
+        if (!TestEqual(TEXT("two contacts with distinct identities"),Observed.Num(),2) ||
+            !TestEqual(TEXT("one damage per contact"),W.Collision->DamageResults.Num(),2)) return false;
+        TestTrue(TEXT("stable owner hit order and unique identities"),!(Observed[0]==Observed[1]) &&
+            Observed[0].Action.Source==W.Player->Vital->GetLife() && Observed[1].Action.Source==W.Monster()->Vital->GetLife());
+        TestEqual(TEXT("first contact deals 60"),W.Collision->DamageResults[0].Result.HPDamage,60);
+        TestEqual(TEXT("second contact deals lethal 100"),W.Collision->DamageResults[1].Result.HPDamage,100);
+        TestEqual(TEXT("monster stays alive at 540"),W.Monster()->Vital->GetSnapshot().HP,540);
+        TestTrue(TEXT("A dies once before same-time admission"),W.Player->Vital->GetSnapshot().bDead && W.Player->Vital->GetSnapshot().DeathCount==1);
+        const auto Admission = W.Player->Combat->GetAdmission();
+        TestEqual(TEXT("command 2 was adjudicated"),Admission.Command,uint64(2));
+        TestEqual(TEXT("dead A command locked instead of queued in active"),Admission.Admission,uint8(EAdmission::Locked));
+        W.Collision->DrainAt(Contact+.05);
+        TestEqual(TEXT("clock advances through next drain"),FU03C2Access::Clock(W.Collision),Contact+.05);
+        TestEqual(TEXT("following drain adds no duplicate damage"),W.Collision->DamageResults.Num(),2);
+        AddInfo(FString::Printf(TEXT("U05LockReplay stage=admission bFirst=%d command=%llu verdict=%u hpA=%d hpMonster=%d damageEvents=%d contact=%.17g clock=%.17g"),
+            bBFirst,Admission.Command,Admission.Admission,W.Player->Vital->GetSnapshot().HP,W.Monster()->Vital->GetSnapshot().HP,
+            W.Collision->DamageResults.Num(),Contact,FU03C2Access::Clock(W.Collision)));
+    }
     return true;
 }
 #endif

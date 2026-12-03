@@ -116,6 +116,24 @@ void UU02CombatComponent::ServerControlPlaying_Implementation(bool Playing,FGuid
     if(auto* E=AU03Encounter::ForSubject(Character()))if(E->GetSnapshot().Player==Character())Character()->GetU01Movement()->ApplyEncounterControlAuthority(!Playing);
     if(!Playing)DiscardPendingInputs();
 }
+void UU02CombatComponent::DiscardInputsForCompressedControl(bool bMaskUnchanged)
+{
+    const auto* Pawn = Character();
+    if (!Pawn || !Pawn->HasAuthority() || !Model || !Pawn->Vital || !(Pawn->Vital->GetLife() == Model->GetLife()))
+    {
+        LastCompressedControlDiscardLife.Reset();
+        DiscardPendingInputs();
+        return;
+    }
+    const auto Life = Model->GetLife();
+    if (bMaskUnchanged && LastCompressedControlDiscardLife.IsSet() && *LastCompressedControlDiscardLife == Life &&
+        QueuedIntents.IsEmpty() && QueuedAim.IsEmpty() && !Model->GetPending().IsSet() &&
+        !Model->GetPendingDodge().IsSet() && !Model->Defense().bGuard && !Model->Defense().bGuardHeld)
+        return;
+    DiscardPendingInputs();
+    LastCompressedControlDiscardLife = Life;
+}
+
 void UU02CombatComponent::DiscardPendingInputs()
 {
     if(!Model)return;

@@ -68,7 +68,7 @@ void UU01CharacterMovement::UpdateFromCompressedFlags(uint8 Flags)
 {
     // Engine JumpPressed is intentionally not an alternate path around our edge/window policy.
     Super::UpdateFromCompressedFlags(Flags&~FSavedMove_Character::FLAG_JumpPressed);
-    SetControlLocked((Flags&FSavedMove_Character::FLAG_Custom_2)!=0);
+    ApplyMotorLock(EU01MotorLock::Control, (Flags & FSavedMove_Character::FLAG_Custom_2) != 0, true);
     SetSprintRequested((Flags&FSavedMove_Character::FLAG_Custom_0)!=0);
     const bool Held=(Flags&FSavedMove_Character::FLAG_Custom_1)!=0;
     if(CharacterOwner&&CharacterOwner->HasAuthority())

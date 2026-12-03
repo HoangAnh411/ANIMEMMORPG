@@ -105,6 +105,7 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void SubmitAttackIntent(uint64 CommandSequence, double LocalInputSeconds, double AimYawDegrees);
     void SetControlPlaying(bool bPlaying);
+    void DiscardInputsForCompressedControl(bool bMaskUnchanged);
     void DiscardPendingInputs(); // authority control/interaction locks, not an action cancel
     void SubmitCombatIntent(AnimeMMORPG::U03::ECommand Command, uint64 Sequence, double LocalSeconds, double Yaw,FVector2D Direction=FVector2D::ZeroVector);
     void Landed();
@@ -125,6 +126,7 @@ public:
     FU02BeforeActionMutation BeforeActionMutation;
     uint64 AcceptedCount = 0, RejectedCount = 0, IntervalCount = 0;
 private:
+    TOptional<AnimeMMORPG::U02::FLifeId> LastCompressedControlDiscardLife;
     friend struct FU02CombatTestAccess;
     friend struct FU02FTestAccess;
     friend struct FU03RuntimeAccess;

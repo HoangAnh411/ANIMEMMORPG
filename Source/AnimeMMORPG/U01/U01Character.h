@@ -70,6 +70,7 @@ public:
     virtual bool StepUp(const FVector& Gravity,const FVector& Delta,const FHitResult& Hit,FStepDownResult* Down=nullptr) override;
 private:
     friend class FSavedMove_U01;
+    void ApplyMotorLock(EU01MotorLock Reason, bool bEnabled, bool bFromCompressedFlags);
     bool bNetworkJumpHeld=false;
     uint8 LockMask = 0;
     // Never restored from a saved move or client compressed flag.

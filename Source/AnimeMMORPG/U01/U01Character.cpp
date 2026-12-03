@@ -32,13 +32,25 @@ void UU01CharacterMovement::ApplyEncounterControlAuthority(bool Locked)
 
 void UU01CharacterMovement::SetMotorLock(EU01MotorLock Reason, bool bEnabled)
 {
+    ApplyMotorLock(Reason, bEnabled, false);
+}
+
+void UU01CharacterMovement::ApplyMotorLock(EU01MotorLock Reason, bool bEnabled, bool bFromCompressedFlags)
+{
     if (Reason == EU01MotorLock::Combat) return; // Owned by combat snapshot, not generic/client flags.
     auto* C = Cast<AU01Character>(CharacterOwner);
     if (!bEnabled && Reason==EU01MotorLock::Defeated && C && C->Vital && C->Vital->GetSnapshot().bDead) return;
     if (bEnabled && Reason == EU01MotorLock::Interacting && bCombatAuthorityLocked) return;
-    if(bEnabled && (Reason==EU01MotorLock::Control||Reason==EU01MotorLock::Interacting) && C && C->Combat)C->Combat->DiscardPendingInputs();
-    if (bEnabled && Reason == EU01MotorLock::Defeated && C && C->Combat) C->Combat->CancelAction(AnimeMMORPG::U02::ECancel::Death);
     const uint8 Bit = static_cast<uint8>(Reason);
+    if (bEnabled && (Reason == EU01MotorLock::Control || Reason == EU01MotorLock::Interacting) && C && C->Combat)
+    {
+        // Only the empty discard is redundant. Every move still applies the motor lock below.
+        if (bFromCompressedFlags && Reason == EU01MotorLock::Control)
+            C->Combat->DiscardInputsForCompressedControl((LockMask | Bit) == LockMask);
+        else
+            C->Combat->DiscardPendingInputs();
+    }
+    if (bEnabled && Reason == EU01MotorLock::Defeated && C && C->Combat) C->Combat->CancelAction(AnimeMMORPG::U02::ECancel::Death);
     if (bEnabled) LockMask |= Bit;
     else LockMask &= ~Bit;
     if (IsMotorLocked())
