@@ -1,6 +1,6 @@
-# Hồ sơ khép U05 (`READY_FOR_REVIEW` · 2026-12-10)
+# Hồ sơ khép U05 (`CLOSED ON MAIN` · 2026-12-10)
 
-**U05 đã hoàn tất toàn bộ hạng mục kỹ thuật `U05.01–U05.09` và các cổng thoát theo 6 quyết định kỹ thuật/phạm vi (`D1–D6`) đã được người dùng phê duyệt.** Trạng thái bàn giao hiện tại là **`READY_FOR_REVIEW`** trên nhánh tích hợp cô lập `u05/closure-final` (chờ người dùng phê duyệt trước khi fast-forward/push `origin/main` và mở review kiến trúc **U06**). [Roadmap](../ROADMAP.md) · [Hồ sơ quyết định D1–D6](DECISIONS.md)
+**U05 đã hoàn tất toàn bộ hạng mục kỹ thuật `U05.01–U05.09` và các cổng thoát theo 6 quyết định kỹ thuật/phạm vi (`D1–D6`) đã được người dùng phê duyệt, đồng thời đã được fast-forward/push lên `origin/main`.** Bàn giao kỹ thuật tại `6a779f624984a507311cff687fccbd209b766728` (source kiểm chứng `0ce839b24ef825412c123f7fdf128b231aa350f6`, bản vá runtime `f6833ad`) đã được xác minh trên remote (`U05-Push-01`). **U06 chưa bắt đầu** (bước tiếp theo là review kiến trúc trước `U06.01`). [Roadmap](../ROADMAP.md) · [Hồ sơ quyết định D1–D6](DECISIONS.md)
 
 ---
 
@@ -17,7 +17,7 @@
     - `AnimeMMORPG Win64 Development`: `exitCode = 0` (`69,61 s`), `AnimeMMORPG.target` SHA-256 `5f298a2745cea5a530a1807e4529e390aefbdd47bd5a8b79f233b4aa31825f76`, `AnimeMMORPG.exe` SHA-256 **`54df37696b4920e07f146cf148c2bdfa5feac9907cbcb4fa2c7673adec8654be`** (`334.085.632` byte).
     - `BuildCookRun` Win64 (`L_Boot`, `L_CharacterCombatLab`, `L_NetworkLab`): `exitCode = 0` (`54,34 s`), **`48` tệp đóng gói**, `Archive/Windows/AnimeMMORPG/Binaries/Win64/AnimeMMORPG.exe` khớp nguyên byte `54df3769...`, `Archive/Windows/AnimeMMORPG.exe` launcher SHA-256 `de088f5191b0cdba77e47f71fbae8321fe128c6edde75975a34037f432a5272e`.
     - **Smoke 3 map đóng gói Win64 (`-NullRHI -nosound -unattended`):** **`3 / 3` PASS** (`L_Boot` `2,34 s`, `L_CharacterCombatLab` `4,08 s`, `L_NetworkLab` `4,14 s`; `exitCode = 0`, `loaded = true`, `fatal = false`, `cleanLogExit = true`).
-- **Commit khép tài liệu (`u05/closure-final`):** Chỉ sửa tài liệu (`Docs/U05/DECISIONS.md`, `Docs/U05/CLOSURE.md`, `Docs/ROADMAP.md`), **0 thay đổi C++/Content/Config**; danh tính binary kiểm chứng giữ nguyên `0ce839b` (và `f6833ad` cho các lượt mạng live).
+- **Commit khép tài liệu (`u05/closure-final` → `origin/main`):** Chỉ sửa tài liệu (`Docs/U05/DECISIONS.md`, `Docs/U05/CLOSURE.md`, `Docs/ROADMAP.md`), **0 thay đổi C++/Content/Config** và không chạy lại build/test; danh tính binary kiểm chứng giữ nguyên `0ce839b` (và `f6833ad` cho các lượt mạng live).
 
 ---
 
