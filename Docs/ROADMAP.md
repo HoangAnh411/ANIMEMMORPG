@@ -153,14 +153,14 @@ Cổng: không lỗi chặn gameplay; số đo đạt trên binary thực. Cap/f
 
 Phụ thuộc: U04. Không sản xuất thêm nghề trước khi qua giai đoạn này.
 
-- [ ] U05.01 Dựa trên server/hai client U01–U03, đo hạn chế replication và prediction bằng thử nghiệm nhỏ; chốt giải pháp bổ sung sau khi xem giấy phép, chi phí và bằng chứng. Không trì hoãn xác minh đường build server đến giai đoạn này.
-- [ ] U05.02 Một server riêng, hai client; quyền quyết định không nằm ở máy người chơi chủ phòng.
-- [ ] U05.03 Đồng bộ di chuyển, hướng ngắm, đòn, HP, né, khống chế và chết.
-- [ ] U05.04 Prediction, sửa sai và làm mượt nhân vật từ xa.
-- [ ] U05.05 Tách animation khỏi quyền quyết định sát thương; kiểm chứng projectile bằng súng thử.
-- [ ] U05.06 Chốt chính sách bù trễ sau đo; không mặc định đảo ngược sát thương đã xác nhận.
-- [ ] U05.07 Ngắt/kết nối lại, yêu cầu sai thứ tự và gửi lặp.
-- [ ] U05.08 Chặn client tự khai tốc độ, damage, hồi chiêu hoặc quyền dùng kỹ năng.
+- [x] U05.01 Đạt theo **D2** (`U05.01`–`IncomingJitterE-01`, `OwnerDodgeResponse-02`, `RemoteDodgeMotion-02`, bản vá `AuthorityProgress-07` `f6833ad`): giữ CMC + Authority Combat Timeline ([Quyết định D1–D6](U05/DECISIONS.md), [Hồ sơ khép U05](U05/CLOSURE.md)).
+- [x] U05.02 Đạt cho topology `UnrealEditor.exe -server` + 2 client `-game` trên `L_NetworkLab`; `Packaged Dedicated Server` tách thành deliverable riêng trước U10 theo **D5** ([Hồ sơ khép U05](U05/CLOSURE.md)).
+- [x] U05.03 Đạt cho lát cắt di chuyển/ngắm/đòn/HP/né/CC/chết/parry trên dedicated + 2 client (`DeathConsensus-01`, `DodgeControl-02`, `ParryMatrix-01` 9/9, `VisualReactiveDodge-01/02`); cổng 2-owner `<= 100 ms` khép theo 2 tầng chứng cứ **D4 = 4A** ([Hồ sơ khép U05](U05/CLOSURE.md)).
+- [x] U05.04 Đạt theo **D2** & **D6** (`U01.F.SavedMoveReplay`, `RemoteDodgeMotion-02/B120-01` hội tụ `0,005 cm`, `OwnerDodgeResponse-02`, `VisualReactiveDodge-01/02`; giữ rõ giới hạn video Client B và bảo lưu cảm giác tay người thật sang playtest U06).
+- [x] U05.05 Đạt theo **D3 = 3A**: authority tách khỏi montage; `ProjectileFixture-03` đạt `PASS_PROJECTILE_LOCALHOST` (flight `0,543 s`, receipt 14 khớp 3 vai trò) và giữ cô lập làm bằng chứng U05.05 để thiết kế sạch projectile Cơ Xạ ở U06.
+- [x] U05.06 Đạt theo **D1**: chốt chính sách Server-Authoritative Bảo Thủ (**Zero Rewind**) kèm Phụ lục 1.3 timing parry mạng (`ParryNetwork-09` + `ParryMatrix-01` 9/9 PASS, `RTT200-LateHit` 0 rollback HP) ([DECISIONS.md](U05/DECISIONS.md)).
+- [x] U05.07 Đạt cho 4 pha disconnect/reconnect (`Startup-01`, `Active-01`, `DodgeClose-01`, `DeadReconnect-02`), duplicate/wrong-life (`DodgeRequestAdmission-02`) và lower-sequence `1 → 3 → 2 → 4` tích hợp vào `U02NetworkTests.cpp` (`AuthorityLowerSequence` PASS trong `146/146` Automation).
+- [x] U05.08 Đạt cho cả 4 quyền authority (tốc độ, damage, hồi chiêu, quyền dùng kỹ năng) trong phạm vi build/lab hiện hành (`146/146` Automation PASS + runtime U01.F/U03/U05).
 
 Ma trận: RTT 0/60/120/200 ms, mất gói 0/1/3%, có jitter; ngắt khi startup/active/né/chết; hai người đánh hoặc CC gần đồng thời.
 
@@ -389,7 +389,7 @@ Các nhiệm vụ này bổ sung vào giai đoạn hiện có, không chờ tớ
 
 - [x] U03.08 Parry qua nút đỡ: cửa sổ 0,12 giây, khoảng cách mở 0,60 giây, một hit/cửa sổ; giữ nút thành đỡ thường, không tự phản đạn, gây choáng hoặc bất tử.
 - [x] U03.09 Hạ tầng Feint/Interrupt bằng kỹ năng thử: Feint đúng startup, ưu tiên trước combo, khóa 0,20 giây và giới hạn 1 giây; Interrupt đúng hit/pha và không hoàn tài nguyên.
-- [ ] U05.09 Xác minh parry theo thời gian, hướng và thứ tự hit máy chủ; không nới cửa sổ theo ping. Thử RTT 0/60/120/200 ms, mất gói 0/1/3%, jitter và phản hồi dự đoán bị từ chối.
+- [x] U05.09 Đạt **`10 / 10` PASS** trên `f6833ad` (`ParryNetwork-09` L0 `PASS_PARRY_LOCALHOST` + `ParryMatrix-01` 9/9 PASS: RTT `70,9/133,4/202,6 ms`, Loss `1%/3%`, Jitter `5–55 ms`, `RTT200-LateHit` Zero Rewind, `RTT120-EarlyBlock`, `L0-CooldownRepeat` chống gửi lặp `0,60 s`), cửa sổ parry cố định `0,12 s`, 3 vai trò đồng thuận ([DECISIONS.md](U05/DECISIONS.md), [CLOSURE.md](U05/CLOSURE.md)).
 - [ ] U06.08 Chốt đòn nghề có Feint, pha bị ngắt và kỹ năng khai thác parry. Kiếm Vũ thiên phản công, Hộ Ước bảo vệ; không tự cấp parry cho Cơ Xạ/Ấn Sư.
 
 Cổng U03 bổ sung: thử parry tại 0, ngay trước/đúng 0,12 giây; mở lại trước/đúng 0,60; sai hướng, hết thế đỡ, giữ nút, đòn bắt/xuyên đỡ, đòn không parry được nhưng đỡ được, nhiều hit/người tấn công đồng thời. Xác nhận parry không tự counter và không ngắt boss. Thử Feint ngoài startup, khi đang hồi, ưu tiên lệnh với combo; ngắt không tự gây choáng. Chạy biên thời gian ở 30/60/120 FPS.
@@ -430,3 +430,5 @@ Giữ ID U03.01–U03.09 và luật gameplay. Chia A–D thành A0 hợp đồng
 
 
 **U03-D-R1 ACCEPTED về kỹ thuật tại bàn giao `a7737f9a99bfe8a8637bcf86d09c4f190add7e16`, source kiểm chứng `0b255233df021f2cc148313e638d918d41a4a11e`.** Reviewer AI đối chiếu source/hash/log và bằng chứng, không chạy lại build/tests/game: LOS nhãn/audio và depth-tested telegraph khắc phục lỗi D trước;562 raw/published, hai binary,48 package files khớp hash;140/140 Success, visibility20/audit17/network26/independent41 PASS. [Acceptance](U03/ACCEPTANCE-D-R1.md), [report](U03/REPORT-D.md), [coverage](../CLOSURE-D.md). Cho phép khép hồ sơ D và fast-forward/push main; chỉ sửa tài liệu, giữ riêng bằng chứng D bị từ chối và R1, không chạy lại tests hoặc tác động Editor/config/Maintenance. **Chưa khép toàn U03 hoặc bắt đầu U04. Người dùng vẫn cần chơi thử D để xác nhận đọc đòn/âm/pose/HUD/điều khiển; art/animation vẫn blockout, chưa phải hình ảnh sản phẩm.** Các câu chưa giao D trước đây là lịch sử. Dừng sau xác minh remote.
+
+**U05 READY_FOR_REVIEW (2026-12-10)** trên nhánh cô lập `u05/closure-final` (nền `origin/main` `3301759a7dcfafbbffb4ea9fe79d00096961e607`, source kiểm chứng `0ce839b24ef825412c123f7fdf128b231aa350f6` gồm bản vá `AuthorityProgress-07` `f6833ad` + `LowerSequence-02` theo **D3 = 3A**): **146/146** Automation PASS (`U05-Integration-01`), Editor + Game Win64 (`54df3769...`) + Package Win64 (`48` tệp) + **3/3** map smoke PASS (`U05-Closure-01`), **10/10** parry mạng PASS (`ParryNetwork-09` L0 + `ParryMatrix-01` 9/9), và chuỗi thị giác RTT ~120 ms (`VisualReactiveDodge-01` + `VisualReactiveDodge-02/A35x2-Immediate` PASS `motionLead +129,14 ms` ở tổng trễ `224,15 ms`). Khép kỹ thuật **U05.01–U05.09** theo 6 quyết định **D1–D6** ([DECISIONS.md](U05/DECISIONS.md), [CLOSURE.md](U05/CLOSURE.md)); giữ nguyên lịch sử fail/invalid (`ParryNetwork-04..08`, `ReactiveDodge-01..03`, `VisualReactiveDodge-02/A35x2-HumanBudget180ms`) và ghi minh bạch giới hạn 1-desktop (`D4 = 4A`), `Packaged Server` trước U10 (`D5`), `0` phím vật lý người chơi trong U05 (`D6`, bảo lưu sang playtest U06). **Đang chờ người dùng phê duyệt trước khi fast-forward/push `origin/main` và mở review kiến trúc U06.**

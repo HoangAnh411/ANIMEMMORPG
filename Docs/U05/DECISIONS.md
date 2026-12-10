@@ -1,10 +1,10 @@
-# U05 — Hồ Sơ Quyết Định Kỹ Thuật (`APPROVED_BY_USER` · 2026-12-09)
+# U05 — Hồ Sơ Quyết Định Kỹ Thuật (`APPROVED_BY_USER` · 2026-12-09 · Cập nhật khép U05 2026-12-10)
 
-> **Trạng thái phê duyệt:** Người dùng đã phê duyệt các phương án mặc định ngày **2026-12-09** (**D1** Server-Authoritative Bảo Thủ / Zero Rewind, **D2** giữ CMC + Authority Combat Timeline, **D3 = 3A** tích hợp `AuthorityProgress-07` `f6833ad` + `LowerSequence-02` và giữ `ProjectileFixture-03` làm bằng chứng cô lập U05.05, **D4 = 4A** tách 2 tầng chứng cứ cho cổng đồng thời `<= 100 ms` kèm giới hạn 1-desktop, **D5** Packaged Server là deliverable riêng trước U10).
+> **Trạng thái phê duyệt:**
+> - **2026-12-09 (D1–D5):** Người dùng đã phê duyệt **D1** (Server-Authoritative Bảo Thủ / Zero Rewind), **D2** (giữ CMC + Authority Combat Timeline), **D3 = 3A** (tích hợp `AuthorityProgress-07` `f6833ad` + `LowerSequence-02`, giữ `ProjectileFixture-03` làm bằng chứng cô lập U05.05), **D4 = 4A** (tách 2 tầng chứng cứ cho cổng đồng thời `<= 100 ms` kèm giới hạn 1-desktop), và **D5** (Packaged Server là deliverable riêng trước U10).
+> - **2026-12-10 (Phụ lục 1.3 & D6):** Đã hoàn tất thực nghiệm parry mạng (`ParryNetwork-09` L0 `PASS_PARRY_LOCALHOST` + `ParryMatrix-01` `9/9 PASS`) để đóng phụ lục timing của **U05.06 / U05.09**, và người dùng đã phê duyệt **D6** (chấp nhận chuỗi `TelegraphReadability-01` + `VisualReactiveDodge-01` + `VisualReactiveDodge-02/A35x2-Immediate` nhãn `AUTOMATED_IMAGE_REACTION`, ghi minh bạch giới hạn 0 lượt phím vật lý `LLKHF_INJECTED = 0` và ca `HumanBudget180ms` `FAIL_TRIAL`, chuyển đánh giá cảm giác tay người thật sang playtest U06).
 >
-> Tài liệu này tổng hợp các quyết định kiến trúc, chính sách và phạm vi còn mở được chỉ ra trong [ClosureAudit-01/REPORT.md](/D:/Data/AnimeMMORPG/Artifacts/U05/ClosureAudit-01/REPORT.md), nhằm khép các mục giấy tờ của **U05.01**, **U05.04**, **U05.06**, phạm vi tích hợp code lên `origin/main` (`3301759a7dcfafbbffb4ea9fe79d00096961e607`), và hướng xử lý cổng hai người đánh/CC gần đồng thời (`BLOCKED_INPUT_ENDPOINT`).
->
-> **Ngân sách bước này:** 0 build, 0 launch, 0 sửa code, 0 tác động checkout gốc (`18804bf`), `AuthorityProgress-07/Integration` (`f6833ad`) hay `UnrealEditor` đang mở.
+> Tài liệu này tổng hợp các quyết định kiến trúc, chính sách và phạm vi được chỉ ra trong [ClosureAudit-01/REPORT.md](/D:/Data/AnimeMMORPG/Artifacts/U05/ClosureAudit-01/REPORT.md), làm căn cứ khép **U05.01–U05.09** trong [CLOSURE.md](CLOSURE.md) và [ROADMAP.md](../ROADMAP.md).
 
 ---
 
@@ -33,7 +33,28 @@
    - Lệnh mở đỡ/parry đến server sau `contact` được xử lý đúng tại thời điểm đến: không xóa hit đã xảy ra trước đó; nếu nhân vật còn sống thì vào trạng thái đỡ thường cho các hit kế tiếp, nếu đã chết thì trả `Locked` và không phát sinh hành động.
    - Dự đoán trực quan phía client (nếu có) chỉ mang tính tạm thời và phải khớp lại ngay theo `U02F_STATE` / `U02F_RESULT` từ authority.
 5. **Điều kiện mở lại xem xét lag-compensation (rewind có giới hạn):** Chỉ mở lại nếu ở **U06 Cơ Xạ** (khi kiểm chứng bắn đạn thực ở RTT `120 ms` với mục tiêu di chuyển/né), số liệu thực nghiệm chứng minh cơ chế không rewind không thể chơi được; mọi đề xuất rewind sau này bắt buộc ghi rõ trần tối đa (ví dụ `<= 100–120 ms`), không áp dụng ngược lên trạng thái chết đã chốt và có hồi quy không phá luật parry/đỡ.
-6. **Phụ lục chờ cập nhật:** Bổ sung số đo timing thực của parry mạng (`ParryNetwork-07` L0 + ma trận U05.09) trước khi đánh dấu `[x] U05.06` trong `ROADMAP.md`.
+6. **Phụ lục thực nghiệm parry mạng (đã hoàn tất 2026-12-10):** Đã đo đầy đủ trên dedicated Editor + 2 client trên binary tích hợp `f6833ad` (DLL `b7ae5422...`) tại Phụ lục 1.3 bên dưới, đủ căn cứ đánh dấu `[x] U05.06` và `[x] U05.09` trong [ROADMAP.md](../ROADMAP.md).
+
+### 1.3. Phụ lục timing thực nghiệm Parry mạng (`ParryNetwork-09` & `ParryMatrix-01` — 10/10 PASS)
+
+Toàn bộ `10/10` lượt trực tiếp (`1` L0 tại [ParryNetwork-09/REPORT.md](/D:/Data/AnimeMMORPG/Artifacts/U05/ParryNetwork-09/REPORT.md) + `9` ma trận mạng xấu tại [ParryMatrix-01/REPORT.md](/D:/Data/AnimeMMORPG/Artifacts/U05/ParryMatrix-01/REPORT.md), 0 build, 0 lượt thay thế ngầm, 0 rò `LeftMouseButton`) xác minh:
+- **Cửa sổ parry cố định tuyệt đối `0,120000 s` và cooldown cố định `0,600000 s`** ở mọi mức RTT (`35–203 ms`), mọi mức Loss (`0/1/3%`) và Jitter (`5–55 ms`) — **không nới theo ping**.
+- **Đồng thuận 3 vai trò (`Server / ClientA / ClientB`) 10/10** trên `U02F_RESULT`, `U02F_STATE`, `guardSequence`, `parryStart/End/Ready`, `defenseResult`, `posture` và `HP`.
+- **Zero Rewind & phản hồi từ chối dự đoán:** `RTT200-LateHit` (nhấn sau `contact` `-95,99 ms`) giữ nguyên `Hit (100 dmg, HP 900 → 800)` không rollback HP rồi mới áp `guardSeq 0 → 1`; `RTT120-EarlyBlock` (cửa sổ `0,12 s` đã hết `+86,49 ms` trước `contact`) rơi về đỡ thường `Block (30 dmg, HP 800 → 770, posture 100 → 75)`.
+- **Chống gửi lặp trong cooldown `0,60 s`:** `L0-CooldownRepeat` nhấn `RMB` lần 2 sau `232,8 ms < 600 ms` (cách `contact` `76,9 ms < 120 ms`) tăng `guardSeq 0 → 1 → 2` nhưng **không mở lại `parryStart/End/Ready`**, rơi đúng `Block (30 dmg, posture 100 → 75)`.
+
+| Ca thử (`f6833ad`) | Điều kiện mạng | RTT `A / B` (ms) | `guard → contact` | Kết quả & HP (3 vai trò) | Verdict |
+| :--- | :--- | :---: | :---: | :--- | :--- |
+| `ParryNetwork-09/L0-01` | Localhost L0 | baseline | `+26,12 ms` (`-93,88 ms` trước `end`) | Parry (`2`), `0 dmg`, `1000 → 1000` | `PASS_PARRY_LOCALHOST` |
+| `RTT60-Parry` | `A15x2` | `70,92 / 35,67` | `+40,66 ms` | Parry (`2`), `0 dmg`, `800 → 800` | `PASS_PARRY` |
+| `RTT120-Parry` | `A40x2` | `133,35 / 34,80` | `+59,46 ms` | Parry (`2`), `0 dmg`, `900 → 900` | `PASS_PARRY` |
+| `RTT200-Parry` | `A75x2` | `202,57 / 35,01` | `+57,15 ms` | Parry (`2`), `0 dmg`, `900 → 900` | `PASS_PARRY` |
+| `Loss1-Parry` | `-PktLoss=1` (`5` cạnh cửa sổ / `10` toàn phiên) | `34,63 / 34,62` | `+67,74 ms` | Parry (`2`), `0 dmg`, `900 → 900` | `PASS_PARRY` |
+| `Loss3-Parry` | `-PktLoss=3` (`15` cạnh cửa sổ / `18` toàn phiên) | `35,66 / 35,03` | `+38,03 ms` | Parry (`2`), `0 dmg`, `900 → 900` | `PASS_PARRY` |
+| `Jitter-Var5-55-Parry` | Incoming `5–55 ms` (`374` mẫu, `P90-P10 = 39,35 ms`) | `64,58 / 34,81` | `+56,24 ms` | Parry (`2`), `0 dmg`, `900 → 900` | `PASS_PARRY` |
+| `RTT200-LateHit` | `A75x2`, `lead=55 ms` (nhấn muộn) | `200,59 / 34,89` | `-95,99 ms` (`LATE`) | Hit (`0`), `100 dmg`, `900 → 800` (Zero Rewind) | `PASS_LATE_HIT` |
+| `RTT120-EarlyBlock` | `A40x2`, `lead=300 ms` (hết cửa sổ `0,12 s`) | `134,91 / 34,94` | `+206,49 ms` (`+86,49 ms` sau `end`) | Block (`1`), `30 dmg`, `800 → 770`, posture `75` | `PASS_EARLY_BLOCK` |
+| `L0-CooldownRepeat` | L0, `2× RMB` (`T2-T1 = 232,8 ms < 600 ms`) | `34,53 / 35,04` | `T2 → contact = +76,9 ms` | Block (`1`), `30 dmg`, `800 → 770`, posture `75` | `PASS_COOLDOWN_BLOCK` |
 
 ---
 
@@ -48,7 +69,7 @@
 ### 2.2. Đề xuất chốt
 **Chọn: Giữ nguyên kiến trúc replication/prediction hiện có (Unreal CMC + Authority Combat Timeline).**
 - Không đầu tư thư viện mạng ngoài (như Network Prediction Plugin / Iris custom rewrite) ở giai đoạn U05–U10 khi chưa có chứng cứ nghẽn không thể sửa trên kiến trúc hiện tại.
-- Giữ nguyên giới hạn quan sát video Client B trong hồ sơ U05; đánh giá cảm giác điều khiển thực tế ở RTT `120 ms` được chốt qua pilot người thật `ReactiveDodge-04` (`A35x2`).
+- Giữ nguyên giới hạn quan sát video Client B trong hồ sơ U05; cổng đọc và điều khiển ở RTT ~120 ms được khép theo Quyết định phạm vi **D6** bên dưới (`VisualReactiveDodge-02`, nhãn `AUTOMATED_IMAGE_REACTION`), và cảm giác tay người thật được bảo lưu sang playtest U06.
 
 ---
 
@@ -85,12 +106,25 @@ Hiện có **3 phần thay đổi C++ đã vượt qua kiểm chứng trên clon
 
 ---
 
-## Bảng tổng hợp các quyết định đã phê duyệt (2026-12-09)
+## Quyết định 6 — Phạm vi bằng chứng cổng "RTT ~120 ms vẫn đọc và điều khiển được" (`APPROVED_BY_USER` · 2026-12-10)
 
-| Mã | Hạng mục | Quyết định đã chốt | Ghi chú phạm vi |
+- **Bối cảnh:** Các lượt bấm phím vật lý lịch sử (`ReactiveDodge-01/02/03`) bị `INVALID` do hạ tầng focus cũ; theo yêu cầu người dùng ngày 2026-12-10, kiểm chứng trên binary tích hợp `f6833ad` được thực hiện bằng phản ứng thuần thị giác từ pixel màn hình `ClientA` (`VisualReactiveDodge-02`, nhãn trung thực **`AUTOMATED_IMAGE_REACTION`**, 0 lượt phím vật lý `LLKHF_INJECTED = 0`).
+- **Kết quả đo trên `f6833ad` ([VisualReactiveDodge-02/REPORT.md](/D:/Data/AnimeMMORPG/Artifacts/U05/VisualReactiveDodge-02/REPORT.md)):**
+  - **`A35x2-Immediate` — `PASS_VISUAL_DODGE`:** `ClientA` RTT **`134,75 ms`** (`9/9` bin, `0` loss trong `[-1, +8 s]`), ảnh `absent-frame.png` (`... RECOVER`) → `trigger-frame.png` (`WINDUP >>>`, `score = 0,978`) đã xác minh trực quan. Do trễ chụp `PIL.ImageGrab` + `matchTemplate` (`163,92 ms`) cộng `60,24 ms` gửi phím, tổng trễ thực tế từ lúc `ClientA` nhận `WINDUP` tới `Shift-down` là **`224,15 ms`** (nằm đúng dải phản xạ thị giác người thật `200–250 ms`), nhưng authority vẫn khởi chạy né sớm **`motionLeadMs = +129,14 ms`** trước `activeStart`, né sạch **`0` hit**, **`HP 700 → 700`** đồng thuận 3 vai trò (`dodge 0 → 1`, `charges 2 → 1`).
+  - **`A35x2-HumanBudget180ms` — `FAIL_TRIAL` (giữ nguyên trung thực):** `ClientA` RTT `136,94 ms`, nhưng `PIL.ImageGrab` chậm xuống `~5,4 FPS` (`247,82 ms` trễ chụp/match) chồng lên `+277,08 ms` ngủ phần mềm thành **`524,90 ms`** (> gấp đôi phản xạ người và vượt quỹ vật lý `~359 ms` của windup `600 ms`) → `motionLeadMs = -162,42 ms`, authority áp đúng **Zero Rewind** (`Hit`, `100 dmg`, `HP 700 → 600` đồng thuận 3 vai trò).
+- **Quyết định chốt (D6 — Phương án A đã phê duyệt 2026-12-10):**
+  - Chấp nhận khép cổng kỹ thuật *"RTT 120 ms vẫn đọc và điều khiển được"* cho **U05** bằng chuỗi bằng chứng kết hợp: `TelegraphReadability-01` (5/5 hit có `WINDUP` trên pixel) + `VisualReactiveDodge-01` (`Build-03`, RTT `128,87 ms`, `motionLead +291,19 ms`) + `VisualReactiveDodge-02/A35x2-Immediate` (`f6833ad`, RTT `134,75 ms`, tổng trễ `224,15 ms`, `motionLead +129,14 ms`, `0` hit, 3 vai trò đồng thuận).
+  - **Giới hạn bắt buộc ghi minh bạch:** `0` lượt bấm phím vật lý từ người chơi (`LLKHF_INJECTED = 0`) trong U05; đánh giá cảm giác điều khiển tay người thật ở RTT ~120 ms được bảo lưu sang giai đoạn playtest **U06**.
+
+---
+
+## Bảng tổng hợp các quyết định đã phê duyệt (2026-12-09 & 2026-12-10)
+
+| Mã | Hạng mục | Quyết định đã chốt | Trạng thái / Ghi chú phạm vi |
 | :--- | :--- | :--- | :--- |
-| **D1** | Chính sách bù trễ (`U05.06`) | **Server-Authoritative Bảo Thủ (Zero Rewind)** | Bổ sung phụ lục timing thực parry từ `ParryNetwork-07` + ma trận U05.09 trước khi khép toàn U05. |
-| **D2** | Replication & Prediction (`U05.01`/`04`) | **Giữ CMC + Authority Timeline hiện có** | Ghi rõ giới hạn quan sát video Client B; chốt cảm nhận người thật ở RTT ~120 ms qua `ReactiveDodge-04`. |
-| **D3** | Tích hợp code lên `main` | **3A:** Merge `f6833ad` + `LowerSequence-02`; giữ `ProjectileFixture-03` làm bằng chứng cô lập | Thiết kế sạch kiến trúc projectile/đạn/nạp đạn Cơ Xạ ở U06. |
+| **D1** | Chính sách bù trễ (`U05.06`) | **Server-Authoritative Bảo Thủ (Zero Rewind)** | Đã hoàn tất Phụ lục 1.3 (`ParryNetwork-09` + `ParryMatrix-01` 9/9 PASS); đủ khép `U05.06` & `U05.09`. |
+| **D2** | Replication & Prediction (`U05.01`/`04`) | **Giữ CMC + Authority Timeline hiện có** | Giữ giới hạn quan sát video Client B; cổng đọc/điều khiển RTT ~120 ms khép theo **D6**. |
+| **D3** | Tích hợp code lên `main` | **3A:** Merge `f6833ad` + `LowerSequence-02`; giữ `ProjectileFixture-03` làm bằng chứng cô lập | Đã tích hợp sạch tại `0ce839b`, 146/146 Automation PASS, Win64 Game + Package + 3/3 smoke PASS; thiết kế projectile sạch ở U06. |
 | **D4** | Cổng 2-owner `<= 100 ms` | **4A:** Chấp nhận 2 tầng chứng cứ + ghi rõ giới hạn 1-desktop | Authority world tests cho exact same-timestamp + dedicated 2-client isolation. |
 | **D5** | `Packaged Server` target | **Deliverable riêng trước U10** | Giữ `UnrealEditor.exe -server` cho U05–U09; chốt source engine / Server target trước bản thử kín ngoài máy dev. |
+| **D6** | Đọc & điều khiển ở RTT ~120 ms | **Chấp nhận chuỗi `AUTOMATED_IMAGE_REACTION` (`VisualReactiveDodge-01/02`) + ghi rõ giới hạn 0 phím vật lý** | `A35x2-Immediate` PASS (`224,15 ms` tổng trễ, `motionLead +129,14 ms`, `0` hit); giữ nguyên `HumanBudget180ms` `FAIL_TRIAL` (`524,90 ms`); cảm giác tay người thật bảo lưu sang playtest U06. |
