@@ -115,6 +115,7 @@ void FTimelineModel::StartSkill(const U06::FSkillDefinition& Resolved,double T,d
 {
     const double ClampedPitch=FMath::Clamp(FMath::IsFinite(Pitch)?Pitch:0.,-85.,85.);
     Action=MakeUnique<FActionInstance>(Resolved,U02::FActionId{Life,++Next},T,FRotator::NormalizeAxis(Yaw),ClampedPitch,Slot);
+    Action->bAimSteadyCaptured=EffectContainer.HasTag(U06::ESkillTag::AimSteady,T);
     if(!Resolved.bIsNormalAttack) NextCombo=EAction::Attack1;
     if(Resolved.Motion.bEnabled && Resolved.Motion.SpeedCmPerSec()>0.)
     {
@@ -190,6 +191,28 @@ void FTimelineModel::CompleteCurrent(ITimelineResolver& Resolver)
         const auto& S = Action->GetSkillDefinition();
         for (const auto& W : S.Windows)
         {
+            if (W.Delivery.Kind == U06::EDeliveryKind::SelfUtility)
+            {
+                const uint32 Bit = W.HitIndex < 32 ? (1u << W.HitIndex) : 0u;
+                if (Now >= Action->Start + W.ActiveStart && Now < Action->Cutoff && (Bit == 0u || !(Action->TriggeredSelfMask & Bit)))
+                {
+                    Action->TriggeredSelfMask |= Bit;
+                    for (const auto& E : W.OnHitSelfEffects)
+                    {
+                        if (E.Kind == U06::EEffectKind::AmmoAction)
+                            AmmoState.Refill(int32(E.Magnitude), E.AmmoAction == U06::EAmmoActionKind::RefillFull);
+                        else if (E.Kind == U06::EEffectKind::StatMod)
+                            EffectContainer.ApplyStatMod(Life, E.SourceKey ? E.SourceKey : S.Id.Code, E.StatMod, E.Magnitude, E.DurationSeconds, Now);
+                        else if (E.Kind == U06::EEffectKind::StateTag)
+                            EffectContainer.GrantTag(E.Tag, E.DurationSeconds, Now);
+                        else if (E.Kind == U06::EEffectKind::EnergyRestore)
+                            Resource.RestoreEnergy(E.Magnitude, Now);
+                        else
+                            PendingCastSelfEffects.Add(E);
+                    }
+                }
+                continue;
+            }
             if (Now >= Action->Start + W.ActiveStart && Now < Action->Start + W.ActiveEnd && Now < Action->Cutoff)
                 Resolver.ResolveInterval({Action->Identity,D.Id,W.RawDamage,Now,Now,Action->Yaw,false,W.bBlockable,W.bParryable,W.bInterrupt,S.Version,W.HitIndex,S.Id.Code});
         }
@@ -203,9 +226,30 @@ void FTimelineModel::CompleteCurrent(ITimelineResolver& Resolver)
             Action.Reset();
             if (Natural && bGrounded && !bDead && Pending.IsSet() && Pending->Receive + .15 > End)
             {
-                const double Yaw = Pending->AimYaw;
+                const auto Buffered = Pending.GetValue();
                 Pending.Reset();
-                Start(NextCombo, End, Yaw);
+                if (LoadoutState.Capabilities.bUsesAmmo)
+                {
+                    if (AmmoState.Current > 0)
+                    {
+                        if (const auto* BasicDef = SkillRegistry.FindBasicAttack(LoadoutState.Profession))
+                        {
+                            const auto Resolved = BasicDef->ResolveForCast(LoadoutState.RuleSet, false);
+                            if (AmmoState.Spend(Resolved.AmmoCost))
+                                StartSkill(Resolved, End, Buffered.AimYaw, Buffered.AimPitch, 0xFF, Buffered.Direction);
+                        }
+                    }
+                    else if (AmmoState.CanStartReload())
+                    {
+                        bAiming = false;
+                        EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady, End);
+                        AmmoState.StartReload(End);
+                    }
+                }
+                else
+                {
+                    Start(NextCombo, End, Buffered.AimYaw);
+                }
             }
             else Pending.Reset();
         }
@@ -455,7 +499,7 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         const bool bTagEnhance=RawDef->TagEnhancement.bEnabled&&EffectContainer.HasTag(RawDef->TagEnhancement.ConsumeTag,Now);
         const auto Resolved=RawDef->ResolveForCast(LoadoutState.RuleSet,bTagEnhance);
         if(!Resolved.Policy.bAllowAirborne&&(!bGrounded||!C.bGrounded))return EAdmission::Locked;
-        if(AmmoState.bReloading)return EAdmission::Busy;
+        if(AmmoState.bReloading&&!Resolved.Policy.bCanCancelReload)return EAdmission::Busy;
         if(Action)
         {
             const bool CanCancelNormal=Action->GetSkillDefinition().bIsNormalAttack&&Resolved.Policy.bCanCancelNormalRecovery&&Now>=Action->Start+Action->GetSkillDefinition().LastActiveEnd();
@@ -465,6 +509,7 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
             return EAdmission::Locked;
         if(!CooldownBook.IsReady(Resolved,Now))return EAdmission::Cooldown;
         if(Resource.Energy()<Resolved.EnergyCost||!AmmoState.CanSpend(Resolved.AmmoCost))return EAdmission::Resource;
+        if(AmmoState.bReloading&&Resolved.Policy.bCanCancelReload)AmmoState.CancelReload();
         Resource.SpendEnergy(Resolved.EnergyCost,Now);
         AmmoState.Spend(Resolved.AmmoCost);
         CooldownBook.Spend(Resolved,Now);
@@ -481,11 +526,31 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
     if(I.Command!=ECommand::Attack&&I.Command!=ECommand::Q&&I.Command!=ECommand::E) return EAdmission::Unsupported;
     if(I.Command==ECommand::Attack)
     {
-        if(LoadoutState.Capabilities.bUsesAmmo && AmmoState.Current==0)
+        if(LoadoutState.Capabilities.bUsesAmmo)
         {
-            if(Action)return EAdmission::Busy;
-            bAiming=false;EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady,Now);
-            return AmmoState.StartReload(Now)?EAdmission::Accepted:EAdmission::Resource;
+            if(AmmoState.Current==0)
+            {
+                if(Action)return EAdmission::Busy;
+                bAiming=false;EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady,Now);
+                return AmmoState.StartReload(Now)?EAdmission::Accepted:EAdmission::Resource;
+            }
+            if(Action)
+            {
+                if(!Action->GetSkillDefinition().bIsNormalAttack) return EAdmission::Busy;
+                const bool Replaced=Pending.IsSet(); Pending=I;
+                return Replaced?EAdmission::Replaced:EAdmission::Queued;
+            }
+            if(const auto* BasicDef=SkillRegistry.FindBasicAttack(LoadoutState.Profession))
+            {
+                const auto Resolved=BasicDef->ResolveForCast(LoadoutState.RuleSet,false);
+                if(!AmmoState.CanSpend(Resolved.AmmoCost))return EAdmission::Resource;
+                AmmoState.Spend(Resolved.AmmoCost);
+                ClearPending();GraceEnd=0;
+                StartSkill(Resolved,Now,I.AimYaw,I.AimPitch,0xFF,I.Direction);
+                return EAdmission::Accepted;
+            }
+            AmmoState.Spend(1);
+            Start(NextCombo,Now,I.AimYaw);return EAdmission::Accepted;
         }
         if(Action)
         {

@@ -67,6 +67,7 @@ struct FCombatEntity
     int32 RemainingPierce = 1;
     uint16 TicksEmitted = 0;
     bool bTriggered = false;
+    bool bAimSteadyBonus = false;
     TArray<FGuid> HitTargets;
     TWeakObjectPtr<AActor> SourceActor;
     TWeakObjectPtr<AU06CombatEntityActor> VisualActor;
@@ -92,7 +93,7 @@ public:
         UWorld* World, AActor* SourceActor, const U02::FActionId& Action, const FSkillId& SkillId,
         uint32 DefinitionVersion, uint16 HitIndex, int32 RawDamage, bool bBlockable, bool bParryable, bool bInterrupt,
         const FDeliverySpec& Delivery, const TArray<FEffectSpec>& TargetEffects, const TArray<FEffectSpec>& SelfEffects,
-        FVector Origin, FVector AimDirection, double StartTime);
+        FVector Origin, FVector AimDirection, double StartTime, bool bInAimSteady = false);
 
     uint32 SpawnTrapOrZone(
         UWorld* World, AActor* SourceActor, ECombatEntityKind Kind, const U02::FActionId& Action, const FSkillId& SkillId,
@@ -114,6 +115,7 @@ public:
         TArray<U02::FHitCandidate>& OutCandidates) const;
 
     void OnHitConfirmed(uint32 EntityId, const FGuid& TargetPawn, double At);
+    bool IsTrapHitAllowed(uint32 EntityId, const FGuid& TargetPawn, double At) const;
     void Advance(double At, TFunctionRef<bool(U02::FLifeId)> IsSourceAlive);
     int32 RevokeBySourceLife(U02::FLifeId Life, double At);
     int32 RevokeBySourcePawn(const FGuid& Pawn, double At);
@@ -124,6 +126,10 @@ public:
 private:
     uint32 NextEntityId = 0;
     TArray<FCombatEntity> Entities;
+    struct FTrapRehitLock { FGuid SourcePawn; uint8 TrapGroupId = 0; FGuid TargetPawn; double LockUntil = 0.; };
+    TArray<FTrapRehitLock> TrapRehitLocks;
+    bool IsTrapGroupLocked(const FGuid& SourcePawn, uint8 TrapGroupId, const FGuid& TargetPawn, double At) const;
+    void RecordTrapGroupLock(const FGuid& SourcePawn, uint8 TrapGroupId, const FGuid& TargetPawn, double LockUntil);
     void DestroyEntityAt(int32 Index, double At);
     void EnforceTrapCap(const FGuid& SourcePawn, uint8 TrapGroupId, int32 MaxActive, double At);
 };

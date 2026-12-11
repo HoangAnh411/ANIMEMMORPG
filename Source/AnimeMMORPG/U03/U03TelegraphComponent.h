@@ -19,6 +19,8 @@ public:
     static TArray<FU03TelegraphSegment> SwordSegments(FVector Feet,double Yaw,float Width);
     static TArray<FU03TelegraphSegment> BoxSegments(FVector Feet,double Yaw,FVector CenterFromFeetCm,FVector HalfExtentsCm,float Width,bool bDoubleFrame=false);
     static TArray<FU03TelegraphSegment> ConeSegments(FVector Feet,double Yaw,double RadiusCm,double HalfAngleDeg,double HeightCm,float Width,bool bDoubleFrame=false);
+    static TArray<FU03TelegraphSegment> LineWarningSegments(FVector Origin,FVector Direction,double LengthCm,float Width);
+    static TArray<FU03TelegraphSegment> CircleSegments(FVector Center,double RadiusCm,double HeightCm,float Width,bool bDashed=false,bool bMarkX=false);
     void SetSegments(TArray<FU03TelegraphSegment> In);
     const TArray<FU03TelegraphSegment>& GetSegments() const {return Segments;}
     virtual FPrimitiveSceneProxy* CreateSceneProxy() override;

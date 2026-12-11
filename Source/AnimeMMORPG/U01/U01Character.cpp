@@ -103,7 +103,10 @@ float UU01CharacterMovement::GetMaxSpeed() const
     {
         // U06.01: allow explicit data-driven movement during cast ONLY when CastMoveSpeedMultAuthority > 0 and no non-combat lock.
         if (CastMoveSpeedMultAuthority > 0. && (GetLockMask() & ~uint8(EU01MotorLock::Combat)) == 0)
-            return float(500. * CastMoveSpeedMultAuthority * SkillSpeedMultAuthority * (1. - SlowAuthority));
+        {
+            const double CastBase = bAimAuthority ? FMath::Min(250., 500. * CastMoveSpeedMultAuthority) : (500. * CastMoveSpeedMultAuthority);
+            return float(CastBase * SkillSpeedMultAuthority * (1. - SlowAuthority));
+        }
         return 0.f;
     }
     const double Base = (CharacterOwner && CharacterOwner->IsA<AU03Monster>()) ? 300.
@@ -246,6 +249,31 @@ AU01Character::AU01Character(const FObjectInitializer& ObjectInitializer)
     SwordGuard->SetRelativeScale3D(FVector(.04,.18,.04));
     SwordBlade->SetRelativeLocation(FVector(56,0,0));
     SwordBlade->SetRelativeScale3D(FVector(.88,.06,.025));
+    RifleRoot = CreateDefaultSubobject<USceneComponent>(TEXT("U06RifleRoot"));
+    RifleRoot->SetupAttachment(GetMesh(), TEXT("U01_Sword_R"));
+    RifleBody = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U06RifleBody"));
+    RifleBarrel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U06RifleBarrel"));
+    for (auto* Part : {RifleBody.Get(), RifleBarrel.Get()})
+    {
+        Part->SetupAttachment(RifleRoot);
+        Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Part->SetGenerateOverlapEvents(false);
+        Part->SetCanEverAffectNavigation(false);
+        Part->SetCastShadow(true);
+        Part->SetVisibility(false);
+    }
+    RifleBody->SetRelativeLocation(FVector(22,0,2));
+    RifleBody->SetRelativeScale3D(FVector(.48,.08,.11));
+    RifleBarrel->SetRelativeLocation(FVector(66,0,4));
+    RifleBarrel->SetRelativeScale3D(FVector(.56,.04,.04));
+}
+
+void AU01Character::UpdateWeaponBlockout(bool bRifle)
+{
+    for (auto* Part : {SwordBlade.Get(), SwordGuard.Get(), SwordGrip.Get()})
+        if (Part) Part->SetVisibility(!bRifle);
+    for (auto* Part : {RifleBody.Get(), RifleBarrel.Get()})
+        if (Part) Part->SetVisibility(bRifle);
 }
 
 void AU01Character::SetControlLocked(bool bLocked)
@@ -320,6 +348,7 @@ void AU01Character::CalcCamera(float DeltaTime, FMinimalViewInfo& OutResult)
     GetMesh()->GetChildrenComponents(true, MeshChildren);
     for (USceneComponent* Child : MeshChildren)
         if (UPrimitiveComponent* Primitive = Cast<UPrimitiveComponent>(Child)) Primitive->SetOwnerNoSee(bOwnerMeshHidden);
+    FollowCamera->FieldOfView = (Combat && Combat->GetU06ResourceState().bAiming) ? 72.f : 90.f;
     FollowCamera->SetWorldLocationAndRotation(Resolved, Aim);
     FollowCamera->GetCameraView(DeltaTime, OutResult);
 }

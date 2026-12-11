@@ -1,5 +1,7 @@
 #include "U02CombatComponent.h"
 #include "U06/U06KiemVuCatalog.h"
+#include "U06/U06CoXaCatalog.h"
+#include "GameFramework/PlayerState.h"
 #include "U04/U04BFPSFixture.h"
 #include "U04/U04C1Profile.h"
 #include "U02NetworkState.h"
@@ -76,6 +78,7 @@ void UU02CombatComponent::BeginPlay()
         if(!C->IsA<AU03Monster>())
         {
             AnimeMMORPG::U06::RegisterKiemVuCatalog(Model->Registry());
+            AnimeMMORPG::U06::RegisterCoXaCatalog(Model->Registry());
             const auto DefaultSlots=AnimeMMORPG::U06::DefaultKiemVuSlots(AnimeMMORPG::U06::ESpecTag::Base);
             for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount&&I<DefaultSlots.Num();++I)
                 Model->Loadout().Slots[I]=DefaultSlots[I];
@@ -92,6 +95,12 @@ void UU02CombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& 
 {Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(UU02CombatComponent,Snapshot);DOREPLIFETIME(UU02CombatComponent,RepLoadout);DOREPLIFETIME(UU02CombatComponent,RepResource);DOREPLIFETIME_CONDITION(UU02CombatComponent,OwnerAdmission,COND_OwnerOnly);}
 void UU02CombatComponent::SubmitAttackIntent(uint64 Sequence,double Local,double Yaw)
 {SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw);}
+void UU02CombatComponent::SubmitAttackWithPitchIntent(uint64 Sequence,double Local,double Yaw,double Pitch,FVector2D Direction)
+{
+    if(!Character())return;
+    if(Character()->HasAuthority())ReceiveIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration,Direction,Pitch,0xFF);
+    else {LastSentCommand=Sequence;LastSentLife=Snapshot.LifeGeneration;ServerSkillCombat(uint8(AnimeMMORPG::U03::ECommand::Attack),0xFF,Sequence,Local,Yaw,Pitch,Snapshot.PawnId,Snapshot.LifeGeneration,Direction);}
+}
 void UU02CombatComponent::SubmitCombatIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double Local,double Yaw,FVector2D Direction)
 {
     if(!Character())return;
@@ -451,7 +460,9 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     }
     ++Snapshot.Revision;ApplyMotorSnapshot();
     if(Force||Before.Phase!=Snapshot.Phase||Before.ActionSequence!=Snapshot.ActionSequence||Before.AimYawDegrees!=Snapshot.AimYawDegrees||Before.Energy!=Snapshot.Energy
-        ||BeforeRes.ActiveSkillCode!=RepResource.ActiveSkillCode||BeforeRes.bParryCounterReady!=RepResource.bParryCounterReady||BeforeLoad.LoadoutRevision!=RepLoadout.LoadoutRevision)
+        ||BeforeRes.ActiveSkillCode!=RepResource.ActiveSkillCode||BeforeRes.bParryCounterReady!=RepResource.bParryCounterReady
+        ||BeforeRes.CurrentAmmo!=RepResource.CurrentAmmo||BeforeRes.bReloading!=RepResource.bReloading||BeforeRes.bAiming!=RepResource.bAiming||BeforeRes.bAimSteady!=RepResource.bAimSteady
+        ||BeforeLoad.LoadoutRevision!=RepLoadout.LoadoutRevision)
         Character()->ForceNetUpdate();
     if(Before.ActionSequence!=Snapshot.ActionSequence&&Snapshot.ActionSequence)Trace(TEXT("ActionStarted"),Snapshot.StartSeconds);
 }
@@ -467,6 +478,7 @@ void UU02CombatComponent::ApplyMotorSnapshot()
         C->GetU01Movement()->ApplyDefenseAuthority(Snapshot.bGuard,Snapshot.SlowFraction);
         C->GetU01Movement()->ApplyU06MovementAuthority(RepResource.MoveSpeedMult,RepResource.bReloading,RepResource.bAiming,RepResource.CastMoveSpeedMult);
         C->GetU01Movement()->ApplyCombatAuthority(Snapshot.bLocked,Snapshot.bYawLocked||Snapshot.bGuard,Yaw);
+        C->UpdateWeaponBlockout(RepLoadout.Profession==uint8(AnimeMMORPG::U06::EProfession::CoXa));
         if(Snapshot.bLocked)C->SetActorRotation(FRotator(0,Yaw,0));
     }
 }
@@ -565,6 +577,12 @@ TSharedRef<FJsonObject> UU02CombatComponent::GetDiagnostics() const
     J->SetNumberField(TEXT("u06ActiveSkillCode"),double(RepResource.ActiveSkillCode));
     J->SetBoolField(TEXT("u06ParryCounterReady"),RepResource.bParryCounterReady);
     J->SetBoolField(TEXT("u06ActiveUnblockable"),RepResource.bActiveUnblockable);
+    J->SetNumberField(TEXT("u06Ammo"),RepResource.CurrentAmmo);
+    J->SetNumberField(TEXT("u06MaxAmmo"),RepResource.MaxAmmo);
+    J->SetBoolField(TEXT("u06Reloading"),RepResource.bReloading);
+    J->SetBoolField(TEXT("u06Aiming"),RepResource.bAiming);
+    J->SetBoolField(TEXT("u06AimSteady"),RepResource.bAimSteady);
+    if(Character()&&Character()->GetPlayerState())J->SetNumberField(TEXT("pingMs"),double(Character()->GetPlayerState()->GetPingInMilliseconds()));
     if(Character()&&Character()->Vital)J->SetObjectField(TEXT("vital"),Character()->Vital->GetDiagnostics());
     return J;
 }

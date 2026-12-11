@@ -63,7 +63,7 @@ uint32 FCombatEntityWorld::SpawnProjectile(
     UWorld* World, AActor* SourceActor, const U02::FActionId& Action, const FSkillId& SkillId,
     uint32 DefinitionVersion, uint16 HitIndex, int32 RawDamage, bool bBlockable, bool bParryable, bool bInterrupt,
     const FDeliverySpec& Delivery, const TArray<FEffectSpec>& TargetEffects, const TArray<FEffectSpec>& SelfEffects,
-    FVector Origin, FVector AimDirection, double StartTime)
+    FVector Origin, FVector AimDirection, double StartTime, bool bInAimSteady)
 {
     if (!SourceActor || !Action.Source.Pawn.IsValid() || Delivery.SpeedCmPerSec <= 0. || Delivery.MaxRangeCm <= 0.) return 0;
     const FVector Dir = AimDirection.IsNearlyZero() ? FVector::ForwardVector : AimDirection.GetSafeNormal();
@@ -79,15 +79,19 @@ uint32 FCombatEntityWorld::SpawnProjectile(
     E.bParryable = bParryable;
     E.bInterrupt = bInterrupt;
     E.Delivery = Delivery;
+    E.bAimSteadyBonus = bInAimSteady && Delivery.bBenefitsFromAimSteady;
+    if (E.bAimSteadyBonus && Delivery.AimSteadyMaxRangeCm > Delivery.MaxRangeCm)
+        E.Delivery.MaxRangeCm = Delivery.AimSteadyMaxRangeCm;
     E.OnHitTargetEffects = TargetEffects;
     E.OnHitSelfEffects = SelfEffects;
     E.Origin = Origin;
     E.Direction = Dir;
-    E.Velocity = Dir * Delivery.SpeedCmPerSec;
+    E.Velocity = Dir * E.Delivery.SpeedCmPerSec;
     E.StartTime = StartTime;
     E.ArmedAt = StartTime;
-    E.ExpireAt = StartTime + (Delivery.MaxRangeCm / Delivery.SpeedCmPerSec);
-    E.RemainingPierce = FMath::Max(1, Delivery.MaxPierce);
+    const double RangeSpeed = (E.Delivery.GravityCmPerSec2 > 0.) ? FMath::Max(100., E.Velocity.Size2D()) : E.Delivery.SpeedCmPerSec;
+    E.ExpireAt = StartTime + (E.Delivery.MaxRangeCm / RangeSpeed);
+    E.RemainingPierce = FMath::Max(1, E.Delivery.MaxPierce);
     E.SourceActor = SourceActor;
 
     if (World && World->GetNetMode() != NM_Client)
@@ -214,8 +218,64 @@ void FCombatEntityWorld::CollectContacts(
 
         if (E.Kind == ECombatEntityKind::Projectile)
         {
+            if (E.bTriggered) continue;
             const double End = FMath::Min(Through, FMath::Min(E.ExpireAt, E.WallAt));
-            if (End < SimulationTime || SimulationTime >= E.ExpireAt || SimulationTime >= E.WallAt || E.RemainingPierce <= 0) continue;
+            if (End < SimulationTime || E.RemainingPierce <= 0) continue;
+            if (E.Delivery.bExplodeOnImpact && E.Delivery.ExplodeRadiusCm > 0.)
+            {
+                // Parabolic / AoE grenade: detonates on earliest direct hit, wall/floor contact, or max range.
+                double DetonateAt = TNumericLimits<double>::Max();
+                if (SimulationTime < E.ExpireAt && SimulationTime < E.WallAt)
+                {
+                    const FVector A = E.PositionAt(SimulationTime);
+                    const FVector B = E.PositionAt(End);
+                    for (const auto& H : Hurtboxes)
+                    {
+                        if (!H.Owner || H.Life.Pawn == E.Action.Source.Pawn || !CanDamage(SrcActor, H.Owner)) continue;
+                        const auto Alpha = SweptSphereSphereContact(A, B, E.Delivery.ProjectileRadiusCm, H.Center0, H.Center1, H.Radius);
+                        if (!Alpha.IsSet()) continue;
+                        const double At = FMath::Lerp(SimulationTime, End, Alpha.GetValue());
+                        if (At < E.ExpireAt && At < E.WallAt) DetonateAt = FMath::Min(DetonateAt, At);
+                    }
+                }
+                if (End == E.WallAt || End == E.ExpireAt) DetonateAt = FMath::Min(DetonateAt, End);
+                if (DetonateAt == TNumericLimits<double>::Max() || DetonateAt > Through) continue;
+
+                const FVector BlastCenter = E.PositionAt(DetonateAt);
+                const double Span = Through - SimulationTime;
+                const double AlphaBlast = Span > 0. ? FMath::Clamp((DetonateAt - SimulationTime) / Span, 0., 1.) : 1.;
+                TMap<FGuid, U02::FHitCandidate> PerTargetBest;
+                for (const auto& H : Hurtboxes)
+                {
+                    if (!H.Owner || H.Life.Pawn == E.Action.Source.Pawn || E.HitTargets.Contains(H.Life.Pawn) || !CanDamage(SrcActor, H.Owner)) continue;
+                    const FVector HPos = FMath::Lerp(H.Center0, H.Center1, AlphaBlast);
+                    if (FVector::Distance(BlastCenter, HPos) > E.Delivery.ExplodeRadiusCm + H.Radius + 1.e-7) continue;
+                    if (!Unobstructed(BlastCenter + FVector(0., 0., 15.), HPos, H.Radius)) continue;
+                    U02::FHitCandidate C;
+                    C.Id = {E.Action, H.Life, E.HitIndex, E.EntityId};
+                    C.TimestampSeconds = DetonateAt;
+                    C.HurtboxId = H.HurtboxId;
+                    C.DefinitionId = 0xFF;
+                    C.DefinitionVersion = E.DefinitionVersion;
+                    C.RawDamage = E.RawDamage;
+                    C.SkillCode = E.SkillId.Code;
+                    C.EntityId = E.EntityId;
+                    const FVector FromBlast = (HPos - BlastCenter).GetSafeNormal2D();
+                    C.AttackDirection = FromBlast.IsNearlyZero() ? E.Direction : FromBlast;
+                    C.ToSource = -C.AttackDirection;
+                    C.bBlockable = E.bBlockable;
+                    C.bParryable = E.bParryable;
+                    C.bInterrupt = E.bInterrupt;
+                    if (auto* Prev = PerTargetBest.Find(H.Life.Pawn))
+                    {
+                        if (U02::CandidateLess(C, *Prev)) *Prev = C;
+                    }
+                    else PerTargetBest.Add(H.Life.Pawn, C);
+                }
+                for (const auto& Pair : PerTargetBest) OutCandidates.Add(Pair.Value);
+                continue;
+            }
+            if (SimulationTime >= E.ExpireAt || SimulationTime >= E.WallAt) continue;
             const FVector A = E.PositionAt(SimulationTime);
             const FVector B = E.PositionAt(End);
             TMap<FGuid, U02::FHitCandidate> PerTargetBest;
@@ -263,6 +323,7 @@ void FCombatEntityWorld::CollectContacts(
             for (const auto& H : Hurtboxes)
             {
                 if (!H.Owner || H.Life.Pawn == E.Action.Source.Pawn || !CanDamage(SrcActor, H.Owner)) continue;
+                if (E.Delivery.RehitLockSeconds > 0. && IsTrapGroupLocked(E.Action.Source.Pawn, E.Delivery.TrapGroupId, H.Life.Pawn, Begin)) continue;
                 const double Lo = Span > 0. ? (Begin - SimulationTime) / Span : 0.;
                 const double Hi = Span > 0. ? (End - SimulationTime) / Span : 1.;
                 const auto Contact = SphereCylinderContact(E.Origin, E.Origin, E.Delivery.RadiusCm, E.Delivery.HeightCm * 0.5, H.Center0, H.Center1, H.Radius, Lo, Hi);
@@ -277,6 +338,7 @@ void FCombatEntityWorld::CollectContacts(
             for (const auto& H : Hurtboxes)
             {
                 if (!H.Owner || H.Life.Pawn == E.Action.Source.Pawn || !CanDamage(SrcActor, H.Owner)) continue;
+                if (E.Delivery.RehitLockSeconds > 0. && IsTrapGroupLocked(E.Action.Source.Pawn, E.Delivery.TrapGroupId, H.Life.Pawn, EarliestTrigger)) continue;
                 const FVector HPos = FMath::Lerp(H.Center0, H.Center1, AlphaTrig);
                 const double Dist2D = FVector::Dist2D(E.Origin, HPos);
                 const double DZ = FMath::Abs(HPos.Z - E.Origin.Z);
@@ -336,6 +398,34 @@ void FCombatEntityWorld::CollectContacts(
     }
 }
 
+bool FCombatEntityWorld::IsTrapGroupLocked(const FGuid& SourcePawn, uint8 TrapGroupId, const FGuid& TargetPawn, double At) const
+{
+    for (const auto& L : TrapRehitLocks)
+        if (L.SourcePawn == SourcePawn && L.TrapGroupId == TrapGroupId && L.TargetPawn == TargetPawn && At < L.LockUntil)
+            return true;
+    return false;
+}
+
+void FCombatEntityWorld::RecordTrapGroupLock(const FGuid& SourcePawn, uint8 TrapGroupId, const FGuid& TargetPawn, double LockUntil)
+{
+    for (auto& L : TrapRehitLocks)
+    {
+        if (L.SourcePawn == SourcePawn && L.TrapGroupId == TrapGroupId && L.TargetPawn == TargetPawn)
+        {
+            L.LockUntil = FMath::Max(L.LockUntil, LockUntil);
+            return;
+        }
+    }
+    TrapRehitLocks.Add({SourcePawn, TrapGroupId, TargetPawn, LockUntil});
+}
+
+bool FCombatEntityWorld::IsTrapHitAllowed(uint32 EntityId, const FGuid& TargetPawn, double At) const
+{
+    const auto* E = Find(EntityId);
+    if (!E || E->Kind != ECombatEntityKind::Trap || E->Delivery.RehitLockSeconds <= 0.) return true;
+    return !IsTrapGroupLocked(E->Action.Source.Pawn, E->Delivery.TrapGroupId, TargetPawn, At);
+}
+
 void FCombatEntityWorld::OnHitConfirmed(uint32 EntityId, const FGuid& TargetPawn, double At)
 {
     const int32 Idx = Entities.IndexOfByPredicate([&](const FCombatEntity& E) { return E.EntityId == EntityId; });
@@ -344,17 +434,25 @@ void FCombatEntityWorld::OnHitConfirmed(uint32 EntityId, const FGuid& TargetPawn
     if (E.Kind == ECombatEntityKind::Projectile)
     {
         E.HitTargets.AddUnique(TargetPawn);
+        if (E.Delivery.bExplodeOnImpact)
+        {
+            E.bTriggered = true;
+            return;
+        }
         --E.RemainingPierce;
         if (E.RemainingPierce <= 0) DestroyEntityAt(Idx, At);
     }
     else if (E.Kind == ECombatEntityKind::Trap)
     {
         E.bTriggered = true;
+        if (E.Delivery.RehitLockSeconds > 0.)
+            RecordTrapGroupLock(E.Action.Source.Pawn, E.Delivery.TrapGroupId, TargetPawn, At + E.Delivery.RehitLockSeconds);
     }
 }
 
 void FCombatEntityWorld::Advance(double At, TFunctionRef<bool(U02::FLifeId)> IsSourceAlive)
 {
+    TrapRehitLocks.RemoveAll([At](const FTrapRehitLock& L) { return At >= L.LockUntil; });
     for (int32 I = Entities.Num() - 1; I >= 0; --I)
     {
         auto& E = Entities[I];
@@ -363,7 +461,7 @@ void FCombatEntityWorld::Advance(double At, TFunctionRef<bool(U02::FLifeId)> IsS
             DestroyEntityAt(I, At);
             continue;
         }
-        if (E.Kind == ECombatEntityKind::Trap && E.bTriggered)
+        if ((E.Kind == ECombatEntityKind::Trap || (E.Kind == ECombatEntityKind::Projectile && E.Delivery.bExplodeOnImpact)) && E.bTriggered)
         {
             DestroyEntityAt(I, At);
             continue;
@@ -393,6 +491,7 @@ void FCombatEntityWorld::Advance(double At, TFunctionRef<bool(U02::FLifeId)> IsS
 
 int32 FCombatEntityWorld::RevokeBySourceLife(U02::FLifeId Life, double At)
 {
+    TrapRehitLocks.RemoveAll([&](const FTrapRehitLock& L) { return L.SourcePawn == Life.Pawn; });
     int32 Removed = 0;
     for (int32 I = Entities.Num() - 1; I >= 0; --I)
     {
@@ -403,6 +502,7 @@ int32 FCombatEntityWorld::RevokeBySourceLife(U02::FLifeId Life, double At)
 
 int32 FCombatEntityWorld::RevokeBySourcePawn(const FGuid& Pawn, double At)
 {
+    TrapRehitLocks.RemoveAll([&](const FTrapRehitLock& L) { return L.SourcePawn == Pawn; });
     int32 Removed = 0;
     for (int32 I = Entities.Num() - 1; I >= 0; --I)
     {
@@ -413,6 +513,7 @@ int32 FCombatEntityWorld::RevokeBySourcePawn(const FGuid& Pawn, double At)
 
 void FCombatEntityWorld::ClearAll()
 {
+    TrapRehitLocks.Empty();
     for (int32 I = Entities.Num() - 1; I >= 0; --I) DestroyEntityAt(I, 0.);
 }
 

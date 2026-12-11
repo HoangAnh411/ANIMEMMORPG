@@ -216,7 +216,13 @@ void AU01PlayerController::ReconcilePhysicalReleases()
         if (!PhysicalDown(Key))
         {
             if(ObservedKeys.Contains(Key)&&AnimeMMORPG::U01::CanonicalKey(Key)==ControlKey(AnimeMMORPG::U01::Guard))
-                if(auto* C=Cast<AU01Character>(GetPawn());C&&C->Combat)C->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::GuardRelease,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+                if(auto* C=Cast<AU01Character>(GetPawn());C&&C->Combat)
+                {
+                    if(C->Combat->GetU06Loadout().bHasAimMode)
+                        C->Combat->SubmitAimIntent(false,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+                    else
+                        C->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::GuardRelease,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+                }
             ReleaseGate.Up(Key);ObservedKeys.Remove(Key);
         }
     bool JumpHeld=false;for(FKey Key:AnimeMMORPG::U01::PhysicalKeys(ControlKey(AnimeMMORPG::U01::Jump)))JumpHeld|=PhysicalDown(Key);
@@ -273,6 +279,16 @@ bool AU01PlayerController::ObservePhysicalKey(FKey Key, bool bDown,bool bChord)
                     const float ForwardInput=I==Dodge?DodgeDirection.X:float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Forward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Forward)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Backward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Backward)));
                     const float RightInput=I==Dodge?DodgeDirection.Y:float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Right))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Right)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Left))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Left)));
                     if(U04B::InputDiagnosticEnabled(GetWorld())){auto J=GetU04InputDiagnostic();J->SetNumberField(TEXT("command"),double(CombatCommandSequence+1));J->SetNumberField(TEXT("commandType"),uint8(Commands[I-Attack]));J->SetNumberField(TEXT("sentX"),ForwardInput);J->SetNumberField(TEXT("sentY"),RightInput);U04B::Event(GetWorld(),TEXT("IntentDirection"),J);}
+                    if(I==Attack && C->Combat->GetU06Loadout().bUsesAmmo)
+                    {
+                        C->Combat->SubmitAttackWithPitchIntent(++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw,GetControlRotation().Pitch,FVector2D(ForwardInput,RightInput));
+                        continue;
+                    }
+                    if(I==Guard && C->Combat->GetU06Loadout().bHasAimMode)
+                    {
+                        C->Combat->SubmitAimIntent(true,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+                        continue;
+                    }
                     if(I==SkillQ||I==SkillE)
                     {
                         const uint8 SlotIndex=I==SkillQ?0:1;
@@ -297,13 +313,20 @@ bool AU01PlayerController::ObservePhysicalKey(FKey Key, bool bDown,bool bChord)
                         C->Combat->SubmitSkillSlotIntent(uint8(2+ExtIdx),++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw,GetControlRotation().Pitch,FVector2D(ForwardInput,RightInput));
                     }
                 }
+                if(ExtendedPrefs.Keys.IsValidIndex(AnimeMMORPG::U06::Reload)&&CanonicalKey(Key)==CanonicalKey(ExtendedPrefs.Keys[AnimeMMORPG::U06::Reload]))
+                    C->Combat->SubmitReloadIntent(++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
             }
     }
     else
     {
         if(AnimeMMORPG::U01::CanonicalKey(Key)==ControlKey(AnimeMMORPG::U01::Guard))
             if(auto* C=Cast<AU01Character>(GetPawn());C&&C->Combat)
-                C->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::GuardRelease,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+            {
+                if(C->Combat->GetU06Loadout().bHasAimMode)
+                    C->Combat->SubmitAimIntent(false,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+                else
+                    C->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::GuardRelease,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw);
+            }
         ReleaseGate.Up(Key);ObservedKeys.Remove(Key);
         if(U04B::InputDiagnosticEnabled(GetWorld())){auto J=GetU04InputDiagnostic();J->SetStringField(TEXT("key"),Key.ToString());J->SetBoolField(TEXT("down"),false);J->SetBoolField(TEXT("console"),bConsoleInput);U04B::Event(GetWorld(),TEXT("PhysicalEdge"),J);}
         if (AnimeMMORPG::U01::CanonicalKey(Key)==ControlKey(AnimeMMORPG::U01::Jump)) if (auto* ControlledCharacter = Cast<AU01Character>(GetPawn())) ControlledCharacter->StopJumping();

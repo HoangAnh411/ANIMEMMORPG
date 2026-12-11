@@ -123,6 +123,7 @@ public:
     void Register(const FSkillDefinition& Def);
     const FSkillDefinition* FindByCode(uint32 Code) const;
     const FSkillDefinition* FindByName(FName Name) const;
+    const FSkillDefinition* FindBasicAttack(EProfession Profession) const;
     TArray<FSkillId> AllowedPool(EProfession Profession, ESpecTag Spec) const;
     void ClearCustom();
 private:

@@ -52,6 +52,11 @@ private:
     uint64 NextSerial=0,LastSeenSerial=0;
     float ProbeElapsed=0;
     FString LastFixtureCommand;
+    FString LastClientCommand;
+    double ClientStrafeUntil=0;
+    double ClientStrafeDirY=0;
+    uint64 ClientCmdSeq=50000;
     void ProcessFixture();
+    void ProcessClientProbe();
     void EmitState();
 };

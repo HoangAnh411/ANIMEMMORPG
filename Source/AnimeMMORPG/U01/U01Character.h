@@ -136,6 +136,7 @@ public:
     void SetControlLocked(bool bLocked);
     void ToggleShoulder();
     void SetDefaultShoulder(bool bRight,bool bImmediate=false);
+    void UpdateWeaponBlockout(bool bRifle);
 
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Camera")
     TObjectPtr<UCameraComponent> FollowCamera;
@@ -148,6 +149,12 @@ public:
     TObjectPtr<UStaticMeshComponent> SwordGuard;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Blockout")
     TObjectPtr<UStaticMeshComponent> SwordGrip;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Blockout")
+    TObjectPtr<USceneComponent> RifleRoot;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Blockout")
+    TObjectPtr<UStaticMeshComponent> RifleBody;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Blockout")
+    TObjectPtr<UStaticMeshComponent> RifleBarrel;
 
     FVector CameraPivot = FVector::ZeroVector;
     FVector DesiredCamera = FVector::ZeroVector;

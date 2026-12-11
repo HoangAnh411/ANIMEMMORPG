@@ -142,6 +142,7 @@ public:
     virtual void TickComponent(float Dt, ELevelTick TickType, FActorComponentTickFunction* TickFunction) override;
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     void SubmitAttackIntent(uint64 CommandSequence, double LocalInputSeconds, double AimYawDegrees);
+    void SubmitAttackWithPitchIntent(uint64 CommandSequence, double LocalInputSeconds, double AimYawDegrees, double AimPitchDegrees, FVector2D Direction = FVector2D::ZeroVector);
     void SetControlPlaying(bool bPlaying);
     void DiscardInputsForCompressedControl(bool bMaskUnchanged);
     void DiscardPendingInputs(); // authority control/interaction locks, not an action cancel
@@ -185,6 +186,7 @@ private:
     friend struct FU03C2Access;
     friend struct FU06A1Access;
     friend struct FU06BAccess;
+    friend struct FU06CAccess;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
     UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
     UPROPERTY(Replicated) FU06RepResourceState RepResource;

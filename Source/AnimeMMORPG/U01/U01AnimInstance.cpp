@@ -74,7 +74,13 @@ void UU01AnimInstance::NativeUpdateAnimation(float Dt)
 void UU01AnimInstance::PresentCombat(const FU02RepCombatSnapshot& S,double Now,uint32 ActiveSkillCode)
 {
     UAnimMontage* Selected=S.DefinitionId==3?QMontage.Get():S.DefinitionId==4?EMontage.Get():S.DefinitionId==1?Attack2Montage.Get():S.DefinitionId==2?Attack3Montage.Get():AttackMontage.Get();
-    if(ActiveSkillCode>=4000u)
+    if(ActiveSkillCode>=5000u)
+    {
+        Selected=ActiveSkillCode==5000u?(AttackMontage?AttackMontage.Get():Selected)
+            :(ActiveSkillCode==5001u||ActiveSkillCode==5005u)?(QMontage?QMontage.Get():Selected)
+            :(EMontage?EMontage.Get():Selected);
+    }
+    else if(ActiveSkillCode>=4000u)
     {
         using namespace AnimeMMORPG::U06::KiemVuCode;
         if(ActiveSkillCode==PhaThe||ActiveSkillCode==TruyPhong||ActiveSkillCode==PhanKiem||ActiveSkillCode==NghichTram||ActiveSkillCode==DichBo||ActiveSkillCode==XungPhong||ActiveSkillCode==ChanKiem)

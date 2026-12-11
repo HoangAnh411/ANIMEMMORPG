@@ -183,6 +183,13 @@ const FSkillDefinition* FSkillRegistry::FindByName(FName Name) const
     return nullptr;
 }
 
+const FSkillDefinition* FSkillRegistry::FindBasicAttack(EProfession Profession) const
+{
+    for (const auto& S : CustomSkills)
+        if (S.Profession == Profession && S.bIsNormalAttack) return &S;
+    return nullptr;
+}
+
 TArray<FSkillId> FSkillRegistry::AllowedPool(EProfession Profession, ESpecTag Spec) const
 {
     TSet<uint32> Replaced;

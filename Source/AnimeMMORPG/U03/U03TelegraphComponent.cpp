@@ -93,6 +93,44 @@ TArray<FU03TelegraphSegment> UU03TelegraphComponent::ConeSegments(FVector Feet,d
     if(bDoubleFrame)EmitArc(RadiusCm*0.85,5.,HeightCm,Width);
     return Out;
 }
+TArray<FU03TelegraphSegment> UU03TelegraphComponent::LineWarningSegments(FVector Origin,FVector Direction,double LengthCm,float Width)
+{
+    TArray<FU03TelegraphSegment> Out;
+    const FVector Dir=Direction.IsNearlyZero()?FVector::ForwardVector:Direction.GetSafeNormal();
+    const FVector End=Origin+Dir*FMath::Max(10.,LengthCm);
+    const FVector Side=FVector::CrossProduct(Dir,FVector::UpVector).GetSafeNormal()*8.;
+    Out.Add({Origin,End,Width});
+    Out.Add({Origin+Side,End+Side,FMath::Max(1.f,Width*0.6f)});
+    Out.Add({Origin-Side,End-Side,FMath::Max(1.f,Width*0.6f)});
+    return Out;
+}
+TArray<FU03TelegraphSegment> UU03TelegraphComponent::CircleSegments(FVector Center,double RadiusCm,double HeightCm,float Width,bool bDashed,bool bMarkX)
+{
+    TArray<FU03TelegraphSegment> Out;
+    const int32 Steps=24;
+    const double Z0=Center.Z+5.,Z1=Center.Z+FMath::Max(10.,HeightCm);
+    for(int32 I=0;I<Steps;++I)
+    {
+        if(bDashed&&(I%2==1))continue;
+        const double A0=2.*PI*double(I)/double(Steps),A1=2.*PI*double(I+1)/double(Steps);
+        const FVector P0(Center.X+FMath::Cos(A0)*RadiusCm,Center.Y+FMath::Sin(A0)*RadiusCm,Z0);
+        const FVector P1(Center.X+FMath::Cos(A1)*RadiusCm,Center.Y+FMath::Sin(A1)*RadiusCm,Z0);
+        Out.Add({P0,P1,Width});
+        if(HeightCm>20.&&!bDashed)
+        {
+            const FVector Q0(P0.X,P0.Y,Z1),Q1(P1.X,P1.Y,Z1);
+            Out.Add({Q0,Q1,Width});
+            if(I%6==0)Out.Add({P0,Q0,Width});
+        }
+    }
+    if(bMarkX)
+    {
+        const double R=RadiusCm*0.65;
+        Out.Add({FVector(Center.X-R,Center.Y-R,Z0),FVector(Center.X+R,Center.Y+R,Z0),Width});
+        Out.Add({FVector(Center.X-R,Center.Y+R,Z0),FVector(Center.X+R,Center.Y-R,Z0),Width});
+    }
+    return Out;
+}
 void UU03TelegraphComponent::SetSegments(TArray<FU03TelegraphSegment> In)
 {if(Segments==In)return;Segments=MoveTemp(In);UpdateBounds();MarkRenderStateDirty();}
 FPrimitiveSceneProxy* UU03TelegraphComponent::CreateSceneProxy()

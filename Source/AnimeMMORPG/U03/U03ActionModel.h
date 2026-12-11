@@ -31,6 +31,8 @@ public:
     bool IsCustomSkill() const { return bCustomSkill; }
     U02::FActionId Identity; double Start, Yaw, AimPitch = 0., Cutoff = TNumericLimits<double>::Max();
     uint8 SkillSlot = 0xFF;
+    uint32 TriggeredSelfMask = 0;
+    bool bAimSteadyCaptured = false;
     double End() const { return Start + SkillRules.Duration; }
     bool Startup(double T) const { return T >= Start && T < Start + SkillRules.FirstActiveStart() && T < Cutoff; }
     bool Cancel(ECutoff Reason, double T, bool bReplacementValid = true);

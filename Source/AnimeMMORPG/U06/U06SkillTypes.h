@@ -96,10 +96,13 @@ struct FDeliverySpec
     double GravityCmPerSec2 = 0.;
     int32 MaxPierce = 1;
     bool bHorizontalProjectile = false;
+    bool bBenefitsFromAimSteady = false;
+    double AimSteadyMaxRangeCm = 0.;
     bool bExplodeOnImpact = false;
     double ExplodeRadiusCm = 0.;
     // Trap & Zone parameters.
     double DeployMaxRangeCm = 800.;
+    FVector DeployLocalOffsetCm = FVector::ZeroVector;
     double ArmDelaySeconds = 0.60;
     double DurationSeconds = 15.0;
     double TickIntervalSeconds = 1.0;
@@ -161,6 +164,7 @@ struct FSkillPolicy
     bool bCanCancelNormalRecovery = true;
     bool bCanCancelByDodgeInStartup = true;
     bool bCanCancelByGuardInStartup = true;
+    bool bCanCancelReload = false;
     bool bSupportsBuffer = false;
     bool bAllowAirborne = false;
     double CastMoveSpeedMultiplier = 0.; // 0 = root-locked during action
@@ -202,6 +206,7 @@ struct FSkillDefinition
     bool bIsNormalAttack = false;
     uint8 LegacyActionId = 0xFF;
     double Duration = 0.40;
+    double StartupOverrideSeconds = -1.;
     double EnergyCost = 0.;
     int32 AmmoCost = 0;
     double Cooldown = 0.;
@@ -219,6 +224,7 @@ struct FSkillDefinition
 
     double FirstActiveStart() const
     {
+        if (StartupOverrideSeconds >= 0.) return StartupOverrideSeconds;
         if (Windows.IsEmpty()) return Duration;
         double MinStart = Windows[0].ActiveStart;
         for (const auto& W : Windows) MinStart = FMath::Min(MinStart, W.ActiveStart);
@@ -236,6 +242,7 @@ struct FSkillDefinition
     bool IsValid() const
     {
         if (!Id.IsValid() || Version == 0 || !FMath::IsFinite(Duration) || Duration <= 0.) return false;
+        if (StartupOverrideSeconds >= 0. && (!FMath::IsFinite(StartupOverrideSeconds) || StartupOverrideSeconds > Duration)) return false;
         if (!FMath::IsFinite(EnergyCost) || EnergyCost < 0. || AmmoCost < 0 || !FMath::IsFinite(Cooldown) || Cooldown < 0.) return false;
         if (MaxCharges < 1 || !FMath::IsFinite(ChargeRegenSeconds) || ChargeRegenSeconds < 0.) return false;
         if (!FMath::IsFinite(Policy.CastMoveSpeedMultiplier) || Policy.CastMoveSpeedMultiplier < 0. || Policy.CastMoveSpeedMultiplier > 1.) return false;

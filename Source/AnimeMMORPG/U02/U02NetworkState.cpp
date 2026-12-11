@@ -1,5 +1,6 @@
 #include "U02NetworkState.h"
 #include "U06/U06KiemVuCatalog.h"
+#include "U06/U06CoXaCatalog.h"
 #include "U03/U03Encounter.h"
 #include "U02CombatComponent.h"
 #include "U02VitalComponent.h"
@@ -53,7 +54,7 @@ void AU02NetworkState::Tick(float Dt)
     Super::Tick(Dt);
     if(HasAuthority()){const double R=GetWorld()->GetSubsystem<UU02CollisionWorld>()->FixtureCritRoll;const int32 M=R<0?0:R<.05?2:1;if(M!=CritMode){CritMode=M;ForceNetUpdate();}}
     if(FParse::Param(FCommandLine::Get(),TEXT("U02FProbe")))
-    {if(HasAuthority())ProcessFixture();ProbeElapsed+=Dt;if(ProbeElapsed>=.1f){ProbeElapsed=0;EmitState();}}
+    {if(HasAuthority())ProcessFixture();else ProcessClientProbe();ProbeElapsed+=Dt;if(ProbeElapsed>=.1f){ProbeElapsed=0;EmitState();}}
     if(GetNetMode()!=NM_DedicatedServer&&GEngine&&FParse::Param(FCommandLine::Get(),TEXT("U03PresentationDebug")))
     {
         AU01Character* Local=nullptr;for(TActorIterator<AU01Character> It(GetWorld());It;++It)if(It->IsPlayerControlled()&&It->IsLocallyControlled())Local=*It;
@@ -92,12 +93,14 @@ void AU02NetworkState::ProcessFixture()
         {
             W->bCharacterFixtureTargets=true;W->SetLabCritRoll(0.5);
             const double Dist=A.Num()>=3?FCString::Atod(*A[2]):150.;
+            const double BaseX=A.Num()>=4?FCString::Atod(*A[3]):0.;
+            const double BaseY=A.Num()>=5?FCString::Atod(*A[4]):-6000.;
             for(int32 I=0;I<P.Num();++I)
             {
                 auto* C=P[I];C->GetU01Movement()->ResetFixtureState();
                 C->GetU01Movement()->SetControlLocked(false);C->Combat->SetControlPlaying(true);
                 C->Combat->SetSafeZoneAuthority(true);
-                const FVector Pos(I==0?0.:Dist,-6000.,110.);
+                const FVector Pos(I==0?BaseX:(BaseX+Dist),BaseY,110.);
                 const FRotator Rot(0.,I==0?0.:180.,0.);
                 C->SetActorLocation(Pos,false,nullptr,ETeleportType::TeleportPhysics);
                 C->SetActorRotation(Rot);C->GetU01Movement()->ForceReplicationUpdate();C->GetU01Movement()->ForceClientAdjustment();
@@ -139,6 +142,34 @@ void AU02NetworkState::ProcessFixture()
             const int32 Idx=FCString::Atoi(*A[2]),Rule=FCString::Atoi(*A[3]);
             if(P.IsValidIndex(Idx))P[Idx]->Combat->SetRuleSetAuthority(Rule?AnimeMMORPG::U06::ERuleSet::PvP:AnimeMMORPG::U06::ERuleSet::PvE);
         }
+        else if(Mode==TEXT("u06-class")&&A.Num()>=5)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]),ProfIdx=FCString::Atoi(*A[3]),SpecIdx=FCString::Atoi(*A[4]);
+            if(P.IsValidIndex(Idx))
+            {
+                const auto Prof=ProfIdx==1?AnimeMMORPG::U06::EProfession::CoXa:AnimeMMORPG::U06::EProfession::KiemVu;
+                const auto Spec=static_cast<AnimeMMORPG::U06::ESpecTag>(FMath::Clamp(SpecIdx,0,2));
+                const auto Slots=Prof==AnimeMMORPG::U06::EProfession::CoXa?AnimeMMORPG::U06::DefaultCoXaSlots(Spec):AnimeMMORPG::U06::DefaultKiemVuSlots(Spec);
+                FString Why;
+                P[Idx]->Combat->ApplyBuildSwitchClean(Prof,Spec,Slots,Now,Why);
+            }
+        }
+        else if(Mode==TEXT("u06-aim")&&A.Num()>=4)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]),On=FCString::Atoi(*A[3]);
+            if(P.IsValidIndex(Idx))P[Idx]->Combat->SubmitAimIntent(On!=0,P[Idx]->Combat->GetLastCommand()+1,Now,P[Idx]->GetActorRotation().Yaw);
+        }
+        else if(Mode==TEXT("u06-reload")&&A.Num()>=3)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]);
+            if(P.IsValidIndex(Idx))P[Idx]->Combat->SubmitReloadIntent(P[Idx]->Combat->GetLastCommand()+1,Now,P[Idx]->GetActorRotation().Yaw);
+        }
+        else if(Mode==TEXT("u06-dodge")&&A.Num()>=5)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]);
+            const double DX=FCString::Atod(*A[3]),DY=FCString::Atod(*A[4]);
+            if(P.IsValidIndex(Idx)){P[Idx]->Combat->SetControlPlaying(true);P[Idx]->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Dodge,P[Idx]->Combat->GetLastCommand()+1,Now,P[Idx]->GetActorRotation().Yaw,FVector2D(DX,DY));}
+        }
     }
     else
     {
@@ -148,6 +179,74 @@ void AU02NetworkState::ProcessFixture()
         if(Mode==TEXT("lethal")){for(TActorIterator<AU02LabDummy> It(GetWorld());It;++It){FHitCandidate H;H.Id.Target={It->NetworkPawnId,It->LifeGeneration};for(int I=0;I<9;++I)It->Vital->ApplyResolved(H,1,.5);}}
     }
     UE_LOG(LogU02Network,Display,TEXT("U02F_FIXTURE %s"),*Command);EmitState();
+#endif
+}
+
+void AU02NetworkState::ProcessClientProbe()
+{
+#if !UE_BUILD_SHIPPING
+    AU01Character* Local=nullptr;AU01Character* Remote=nullptr;
+    for(TActorIterator<AU01Character> It(GetWorld());It;++It)
+    {
+        if(It->IsA<AU03Monster>())continue;
+        if(It->IsLocallyControlled())Local=*It;
+        else Remote=*It;
+    }
+    const double Now=GetWorld()->GetTimeSeconds();
+    if(Local && Now<ClientStrafeUntil && ClientStrafeDirY!=0.)
+    {
+        Local->SetControlLocked(false);
+        Local->AddMovementInput(FVector(0.,ClientStrafeDirY,0.),1.f);
+    }
+    FString File,Command;
+    if(!FParse::Value(FCommandLine::Get(),TEXT("U06ClientCmdFile="),File)||!FFileHelper::LoadFileToString(Command,*File)||Command==LastClientCommand)return;
+    LastClientCommand=Command;
+    TArray<FString> A;Command.ParseIntoArrayWS(A);if(A.Num()<2||!Local)return;
+    const FString Mode=A[1];
+    Local->SetControlLocked(false);
+    Local->Combat->SetControlPlaying(true);
+    if(Mode==TEXT("strafe")&&A.Num()>=4)
+    {
+        ClientStrafeDirY=FCString::Atod(*A[2]);
+        ClientStrafeUntil=Now+FCString::Atod(*A[3]);
+    }
+    else if(Mode==TEXT("dodge")&&A.Num()>=4)
+    {
+        const double DX=FCString::Atod(*A[2]),DY=FCString::Atod(*A[3]);
+        const double Yaw=A.Num()>=5?FCString::Atod(*A[4]):Local->GetActorRotation().Yaw;
+        Local->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Dodge,++ClientCmdSeq,Now,Yaw,FVector2D(DX,DY));
+    }
+    else if(Mode==TEXT("aim")&&A.Num()>=3)
+    {
+        const bool On=FCString::Atoi(*A[2])!=0;
+        Local->Combat->SubmitAimIntent(On,++ClientCmdSeq,Now,Local->GetActorRotation().Yaw);
+    }
+    else if(Mode==TEXT("reload"))
+    {
+        Local->Combat->SubmitReloadIntent(++ClientCmdSeq,Now,Local->GetActorRotation().Yaw);
+    }
+    else if((Mode==TEXT("shoot-basic")||Mode==TEXT("shoot-snipe"))&&Remote)
+    {
+        const double LeadSec=A.Num()>=3?FCString::Atod(*A[2]):0.;
+        const FVector Muzzle=Local->GetActorLocation()+FVector(0.,0.,39.); // Feet + 135 == CapsuleCenter(96) + 39
+        const FVector Vel=Remote->GetReplicatedMovement().LinearVelocity;
+        const FVector AimPt=Remote->GetActorLocation()+FVector(0.,0.,-26.)+Vel*LeadSec;
+        const FRotator AimRot=(AimPt-Muzzle).Rotation();
+        if(auto* PC=Cast<APlayerController>(Local->GetController()))PC->SetControlRotation(AimRot);
+        if(Mode==TEXT("shoot-basic"))
+            Local->Combat->SubmitAttackWithPitchIntent(++ClientCmdSeq,Now,AimRot.Yaw,AimRot.Pitch);
+        else
+            Local->Combat->SubmitSkillSlotIntent(0,++ClientCmdSeq,Now,AimRot.Yaw,AimRot.Pitch);
+        auto J=MakeShared<FJsonObject>();
+        J->SetStringField(TEXT("mode"),Mode);J->SetNumberField(TEXT("seq"),double(ClientCmdSeq));
+        J->SetNumberField(TEXT("leadSec"),LeadSec);J->SetNumberField(TEXT("localTime"),Now);
+        J->SetNumberField(TEXT("aimYaw"),AimRot.Yaw);J->SetNumberField(TEXT("aimPitch"),AimRot.Pitch);
+        J->SetStringField(TEXT("localPos"),Local->GetActorLocation().ToString());
+        J->SetStringField(TEXT("observedTargetPos"),Remote->GetActorLocation().ToString());
+        J->SetStringField(TEXT("observedTargetVel"),Vel.ToString());
+        if(Local->GetPlayerState())J->SetNumberField(TEXT("pingMs"),double(Local->GetPlayerState()->GetPingInMilliseconds()));
+        UE_LOG(LogU02Network,Display,TEXT("U06_CLIENT_SHOT %s"),*Json(J));
+    }
 #endif
 }
 
