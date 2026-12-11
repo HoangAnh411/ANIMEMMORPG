@@ -5,6 +5,7 @@
 #include "U02ActionModel.h"
 #include "U02StartupTurn.h"
 #include "U03/U03ActionModel.h"
+#include "U06/U06SkillTypes.h"
 #include "U02CombatComponent.generated.h"
 
 class AU01Character;
@@ -89,6 +90,37 @@ struct FU03OwnerAdmission
     UPROPERTY() uint32 Revision=0;
 };
 
+USTRUCT()
+struct FU06RepLoadout
+{
+    GENERATED_BODY()
+    UPROPERTY() uint8 Profession = 0;
+    UPROPERTY() uint8 Spec = 0;
+    UPROPERTY() uint8 RuleSet = 0;
+    UPROPERTY() uint64 LoadoutRevision = 1;
+    UPROPERTY() bool bHasGuard = true;
+    UPROPERTY() bool bHasParry = true;
+    UPROPERTY() bool bHasAimMode = false;
+    UPROPERTY() bool bUsesAmmo = false;
+    UPROPERTY() TArray<uint32> SlotCodes;
+};
+
+USTRUCT()
+struct FU06RepResourceState
+{
+    GENERATED_BODY()
+    UPROPERTY() int32 CurrentAmmo = 0;
+    UPROPERTY() int32 MaxAmmo = 0;
+    UPROPERTY() bool bReloading = false;
+    UPROPERTY() double ReloadStart = 0.;
+    UPROPERTY() double ReloadEnd = 0.;
+    UPROPERTY() bool bAiming = false;
+    UPROPERTY() bool bAimSteady = false;
+    UPROPERTY() bool bParryCounterReady = false;
+    UPROPERTY() double MoveSpeedMult = 1.;
+    UPROPERTY() double CastMoveSpeedMult = 0.;
+};
+
 DECLARE_MULTICAST_DELEGATE_TwoParams(FU02ActiveIntervalDelegate, const AnimeMMORPG::U02::FActionId&, const AnimeMMORPG::U02::FActiveSlice&);
 DECLARE_DELEGATE_OneParam(FU02BeforeActionMutation, double);
 
@@ -108,6 +140,15 @@ public:
     void DiscardInputsForCompressedControl(bool bMaskUnchanged);
     void DiscardPendingInputs(); // authority control/interaction locks, not an action cancel
     void SubmitCombatIntent(AnimeMMORPG::U03::ECommand Command, uint64 Sequence, double LocalSeconds, double Yaw,FVector2D Direction=FVector2D::ZeroVector);
+    void SubmitSkillSlotIntent(uint8 Slot, uint64 Sequence, double LocalSeconds, double Yaw, double Pitch = 0., FVector2D Direction = FVector2D::ZeroVector);
+    void SubmitReloadIntent(uint64 Sequence, double LocalSeconds, double Yaw);
+    void SubmitAimIntent(bool bPressed, uint64 Sequence, double LocalSeconds, double Yaw);
+    bool RegisterSkillDefinition(const AnimeMMORPG::U06::FSkillDefinition& Def);
+    void SetSafeZoneAuthority(bool bInSafeZone);
+    void SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet);
+    bool ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots, double Now, FString& OutReason);
+    const FU06RepLoadout& GetU06Loadout() const { return RepLoadout; }
+    const FU06RepResourceState& GetU06ResourceState() const { return RepResource; }
     void Landed();
     const FU03OwnerAdmission& GetAdmission() const { return OwnerAdmission; }
     void SendNetworkFixtureProbe(const FString& Kind); // opt-in lab only
@@ -135,7 +176,10 @@ private:
     friend class UU02CollisionWorld;
     friend class AU03Encounter;
     friend struct FU03C2Access;
+    friend struct FU06A1Access;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
+    UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
+    UPROPERTY(Replicated) FU06RepResourceState RepResource;
     UFUNCTION() void OnRep_Snapshot();
     UFUNCTION(Server, Reliable) void ServerAttack(uint64 Sequence, double LocalInputSeconds, double Yaw, FGuid Pawn, uint64 Life);
     UFUNCTION(Server, Reliable) void ServerControlPlaying(bool bPlaying,FGuid Pawn,uint64 Life);
@@ -144,13 +188,14 @@ private:
     TUniquePtr<AnimeMMORPG::U03::FTimelineModel> Model;
     UPROPERTY(Replicated) FU03OwnerAdmission OwnerAdmission;
     UFUNCTION(Server,Reliable) void ServerCombat(uint8 Command,uint64 Sequence,double LocalSeconds,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction);
+    UFUNCTION(Server,Reliable) void ServerSkillCombat(uint8 Command,uint8 Slot,uint64 Sequence,double LocalSeconds,double Yaw,double Pitch,FGuid Pawn,uint64 Life,FVector2D Direction);
     struct FQueuedIntent { AnimeMMORPG::U03::FCombatIntent Intent; double LocalSeconds=0,Receive=0; };
     TArray<FQueuedIntent> QueuedIntents;
     struct FQueuedAim {double Yaw;FGuid Pawn;uint64 Life,Action;uint64 Guard=0;};
     TArray<FQueuedAim> QueuedAim;
     void ProcessQueuedIntents(double Now);
     void RememberCurrent(double Now);
-    void ReceiveIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double LocalSeconds,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction=FVector2D::ZeroVector);
+    void ReceiveIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double LocalSeconds,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction=FVector2D::ZeroVector,double Pitch=0.,uint8 Slot=0xFF);
     uint64 QueuedCount=0,ReplacedCount=0,AdmissionWatermark=0;
     bool bApplyingWorldDeath=false;
     AU01Character* Character() const;

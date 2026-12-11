@@ -1,4 +1,5 @@
 #include "U02CollisionWorld.h"
+#include "U06/U06CombatGeometry.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "U04/U04BFPSFixture.h"
 #include "U03/U03Encounter.h"
@@ -104,6 +105,7 @@ void UU02CollisionWorld::Deinitialize()
     FWorldDelegates::OnWorldPreActorTick.Remove(TickHandle);
     for(auto& S:Sources)if(auto* C=S.Component.Get())
     {C->OnActiveInterval.Remove(S.IntervalHandle);if(C->BeforeActionMutation.IsBoundToObject(this))C->BeforeActionMutation.Unbind();}
+    EntityWorld.ClearAll();SpawnedEntityWindows.Empty();
     Sources.Empty();Hurts.Empty();Pending.Empty();Super::Deinitialize();
 }
 void UU02CollisionWorld::PreActorTick(UWorld* W,ELevelTick Type,float Dt)
@@ -137,7 +139,20 @@ void UU02CollisionWorld::UnregisterHurtbox(UU02HurtboxComponent* H)
     if(H->GetOwner()->IsActorBeingDestroyed())MarkDead(H->GetSubject());
     Hurts.RemoveAll([&](const FHurt& R){return R.Component==H;});
 }
-void UU02CollisionWorld::MarkDead(FLifeId Life) {Ledger.MarkDead(Life);}
+void UU02CollisionWorld::MarkDead(FLifeId Life)
+{
+    Ledger.MarkDead(Life);
+    const double At = SimulationTime >= 0. ? SimulationTime : (GetWorld() ? double(GetWorld()->GetTimeSeconds()) : 0.);
+    EntityWorld.RevokeBySourceLife(Life, At);
+    for (auto& S : Sources) if (auto* C = S.Component.Get()) if (C->Model) C->Model->Effects().RemoveAllBySourceLife(Life);
+}
+void UU02CollisionWorld::RevokeAllForBuildSwitch(const FGuid& PawnId, double At)
+{
+    EntityWorld.RevokeBySourcePawn(PawnId, At);
+    for (auto& S : Sources) if (auto* C = S.Component.Get()) if (C->Model) C->Model->Effects().RemoveAllBySourcePawn(PawnId);
+    for (auto It = SpawnedEntityWindows.CreateIterator(); It; ++It)
+        if (It.Key().Source.Pawn == PawnId) It.RemoveCurrent();
+}
 bool UU02CollisionWorld::EnvironmentLineClear(FVector From,FVector To) const
 {
     FBox Segment(ForceInit);Segment+=From;Segment+=To;
@@ -301,7 +316,19 @@ void UU02CollisionWorld::CollectHitCandidates(const FPending& P,TArray<FHitCandi
             A=B=1;F0=F1;C0=C1;
         }
         if(this->C1Profile.Active)++this->C1Profile.Geometry;
-        auto Range=[&](){TRACE_CPUPROFILER_EVENT_SCOPE_CONDITIONAL(U04C1_Geometry,this->C1Profile.Enabled);return SphereAttackContact(F0,F1,P.Yaw,C0,C1,H.Current.Radius,A,B);}();
+        auto Range=[&]()
+        {
+            TRACE_CPUPROFILER_EVENT_SCOPE_CONDITIONAL(U04C1_Geometry,this->C1Profile.Enabled);
+            using namespace AnimeMMORPG::U06;
+            if (P.Delivery.Kind == EDeliveryKind::MeleeCone)
+                return SphereConeContact(F0, F1, P.Yaw, P.Delivery.RadiusCm, P.Delivery.HalfAngleDeg, P.Delivery.HeightCm, C0, C1, H.Current.Radius, A, B);
+            if (P.Delivery.Kind == EDeliveryKind::AoESphere)
+                return SphereCylinderContact(F0 + FVector(0,0,90), F1 + FVector(0,0,90), P.Delivery.RadiusCm, P.Delivery.HeightCm * 0.5, C0, C1, H.Current.Radius, A, B);
+            const bool bDefaultBox = P.Delivery.HalfExtentsCm.Equals(FVector(100.,60.,90.), 1.e-6) && P.Delivery.CenterFromFeetCm.Equals(FVector(100.,0.,90.), 1.e-6);
+            return bDefaultBox
+                ? SphereAttackContact(F0, F1, P.Yaw, C0, C1, H.Current.Radius, A, B)
+                : SphereBoxContact(F0, F1, P.Yaw, P.Delivery.CenterFromFeetCm, P.Delivery.HalfExtentsCm, C0, C1, H.Current.Radius, A, B);
+        }();
         if(!Range.bHit){RecordSelected(P,H.Current.Life,Shape->StableHurtboxId,FMath::Lerp(F0,F1,A),FMath::Lerp(C0,C1,A),H.Current.Radius,P.Slice.BeginSeconds,TEXT("OUTSIDE"));continue;}++Queries;
         const FVector Up(0,0,90);
         auto Valid=[&](double T){return Unobstructed(FMath::Lerp(F0,F1,T)+Up,FMath::Lerp(C0,C1,T),H.Current.Radius);};
@@ -326,10 +353,11 @@ void UU02CollisionWorld::CollectHitCandidates(const FPending& P,TArray<FHitCandi
         const double Timestamp=T==0?Begin:T==1?End:FMath::Lerp(Begin,End,T);
         if(Timestamp<P.Slice.BeginSeconds||Timestamp>P.Slice.EndSeconds||(P.Slice.bEndExclusive&&Timestamp>=P.Slice.EndSeconds))continue;
         if(this->C1Profile.Active)++this->C1Profile.Candidates;
-        Out.Add({{P.Action,H.Current.Life},Timestamp,Shape->StableHurtboxId,true,true,P.DefinitionId,P.DefinitionVersion,P.RawDamage});
+        Out.Add({{P.Action,H.Current.Life,P.HitIndex,0},Timestamp,Shape->StableHurtboxId,true,true,P.DefinitionId,P.DefinitionVersion,P.RawDamage});
         auto& Candidate=Out.Last();Candidate.ToSource=FMath::Lerp(F0,F1,T)-FMath::Lerp(C0,C1,T);Candidate.ToSource.Z=0;
         Candidate.AttackDirection=FRotator(0,P.Yaw,0).Vector();
         Candidate.bBlockable=P.bBlockable;Candidate.bParryable=P.bParryable;Candidate.bInterrupt=P.bInterrupt;
+        Candidate.SkillCode=P.SkillCode;Candidate.EntityId=0;
         if(const auto* Fixture=DefenseFixtureHits.Find(P.Action)){Candidate.bBlockable=Fixture->bBlockable;Candidate.bParryable=Fixture->bParryable;}
         RecordSelected(P,H.Current.Life,Shape->StableHurtboxId,FMath::Lerp(F0,F1,T),FMath::Lerp(C0,C1,T),H.Current.Radius,Timestamp,TEXT("VALID"));
         if(!bSelectedDebug&&FParse::Param(FCommandLine::Get(),TEXT("U02Trace")))
@@ -356,7 +384,28 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
     if(!TargetCurrent||!TargetVital||!SourceVital||!TargetVital->IsAlive(C.Id.Target)||!SourceVital->IsAlive(C.Id.Action.Source)
         ||!FMath::IsFinite(SourceVital->GetAttackFactor())||SourceVital->GetAttackFactor()<0||!Ledger.ResolveHit(C))return false;
     using namespace AnimeMMORPG::U03;
+    UU02CombatComponent* SourceCombat=nullptr;
+    for(const auto& S:Sources)if(auto* B=S.Component.Get())
+    {
+        const auto Snap=B->GetCombatSnapshot();if(FLifeId{Snap.PawnId,Snap.LifeGeneration}==C.Id.Action.Source){SourceCombat=B;break;}
+    }
     auto* TargetCombat=TargetVital->GetOwner()->FindComponentByClass<UU02CombatComponent>();
+    // Capture U06 hit effects BEFORE OnHitConfirmed possibly destroys the entity.
+    TArray<AnimeMMORPG::U06::FEffectSpec> TargetEffects,SelfEffects;
+    bool bRangedEntity=false;
+    if(C.EntityId>0)
+    {
+        if(const auto* Ent=EntityWorld.Find(C.EntityId))
+        {
+            TargetEffects=Ent->OnHitTargetEffects;SelfEffects=Ent->OnHitSelfEffects;
+            bRangedEntity=(Ent->Kind==AnimeMMORPG::U06::ECombatEntityKind::Projectile);
+        }
+    }
+    else if(SourceCombat&&SourceCombat->Model&&SourceCombat->Model->Current()&&SourceCombat->Model->Current()->Identity==C.Id.Action)
+    {
+        for(const auto& W:SourceCombat->Model->Current()->GetSkillDefinition().Windows)
+            if(W.HitIndex==C.Id.HitIndex){TargetEffects=W.OnHitTargetEffects;SelfEffects=W.OnHitSelfEffects;break;}
+    }
     EDefense Defense=EDefense::Hit;
     if(TargetCombat && TargetCombat->Model)
     {
@@ -365,6 +414,22 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
         if(Defense!=EDefense::Hit){++TargetCombat->Snapshot.DefenseEvent;TargetCombat->Snapshot.DefenseResult=uint8(Defense);TargetCombat->Snapshot.DefenseEventTime=C.TimestampSeconds;}
         if(Defense==EDefense::Parry){++TargetCombat->Snapshot.ParryFeedbackSequence;TargetCombat->Snapshot.ParryFeedbackTime=C.TimestampSeconds;}
     }
+    double EffectiveAttack=SourceVital->GetAttackFactor();
+    double CritChance=0.05;
+    double DefenseBonus=0.;
+    if(SourceCombat&&SourceCombat->Model)
+    {
+        EffectiveAttack*=SourceCombat->Model->Effects().GetAttackMultiplier(C.TimestampSeconds);
+        if(bRangedEntity&&SourceCombat->Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::AimSteady,C.TimestampSeconds))
+            EffectiveAttack*=1.10;
+        CritChance+=SourceCombat->Model->Effects().GetCritBonus(C.TimestampSeconds);
+        SourceCombat->Model->Loadout().MarkHostile(C.TimestampSeconds);
+    }
+    if(TargetCombat&&TargetCombat->Model)
+    {
+        DefenseBonus=TargetCombat->Model->Effects().GetDefenseBonus(C.TimestampSeconds);
+        TargetCombat->Model->Loadout().MarkHostile(C.TimestampSeconds);
+    }
     double Roll=-1;FDamageResult Result;
     if(Defense==EDefense::Parry)
     {Result.bApplied=true;Result.BeforeHP=Result.AfterHP=TargetVital->GetSnapshot().HP;}
@@ -372,10 +437,11 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
     {
         Roll=FixtureCritRoll>=0?FixtureCritRoll:FMath::Min(double(FMath::FRand()),1.-DBL_EPSILON);++CritRolls;
         TRACE_CPUPROFILER_EVENT_SCOPE_CONDITIONAL(U04C1_ApplyDamage,C1Profile.Enabled);
-        Result=TargetVital->ApplyResolved(C,SourceVital->GetAttackFactor(),Roll,Defense==EDefense::Block?.30:1.);
+        Result=TargetVital->ApplyResolvedModified(C,EffectiveAttack,Roll,Defense==EDefense::Block?.30:1.,CritChance,DefenseBonus);
     }
     Result.Defense=uint8(Defense);
     if(!Result.bApplied)return false;
+    if(C.EntityId>0)EntityWorld.OnHitConfirmed(C.EntityId,C.Id.Target.Pawn,C.TimestampSeconds);
     DamageResults.Add({C,Result,Roll});
 
     if(const auto* Pawn=Cast<APawn>(SourceVital->GetOwner()))if(Pawn->IsPlayerControlled()&&Pawn->IsLocallyControlled())HUDTarget=TargetVital->GetOwner();
@@ -392,13 +458,45 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
     }
     // Native labelled fixture only: effect is attached to a real geometry-confirmed direct hit.
     if((C.bInterrupt||FixtureInterruptActions.Contains(C.Id.Action)) && !Result.bDied && Defense==EDefense::Hit)
-        if(TargetCombat && TargetCombat->Model && TargetCombat->Model->Current())
+        if(TargetCombat && TargetCombat->Model && (TargetCombat->Model->Current() || TargetCombat->Model->Ammo().bReloading))
         {
-            const uint64 Interrupted=TargetCombat->Model->Current()->Identity.Sequence;
+            const uint64 Interrupted=TargetCombat->Model->Current()?TargetCombat->Model->Current()->Identity.Sequence:TargetCombat->Model->Ammo().ReloadSequence;
             if(ApplyLifecycle(TargetCombat,C.TimestampSeconds,AnimeMMORPG::U03::ECutoff::Interrupt,false))
             {DamageResults.Last().bInterrupted=true;DamageResults.Last().InterruptedAction=Interrupted;++TargetCombat->Snapshot.InterruptSequence;TargetCombat->Snapshot.InterruptedAction=Interrupted;TargetCombat->Snapshot.InterruptTime=C.TimestampSeconds;
                 for(TActorIterator<AU02NetworkState> N(GetWorld());N;++N)N->PresentAuthority(TargetCombat,Interrupted,C.TimestampSeconds,3);}
         }
+    if(!Result.bDied && Defense==EDefense::Hit && TargetCombat && TargetCombat->Model)
+    {
+        using namespace AnimeMMORPG::U06;
+        for(const auto& E:TargetEffects)
+        {
+            if(E.Kind==EEffectKind::Slow&&E.Magnitude>0.&&E.DurationSeconds>0.)
+                TargetCombat->Model->SlowAtBarrier(E.Magnitude,E.DurationSeconds);
+            else if(E.Kind==EEffectKind::HardCC&&E.HardCC!=EHardCC::None&&E.DurationSeconds>0.)
+            {
+                if(TargetCombat->Model->HardAtBarrier(E.HardCC,E.DurationSeconds))
+                    ApplyLifecycle(TargetCombat,C.TimestampSeconds,ECutoff::HardCC,false);
+            }
+            else if(E.Kind==EEffectKind::DoT&&E.Ticks>0&&E.Magnitude>0.)
+                TargetCombat->Model->Effects().ApplyDoT(C.Id.Action.Source,C.SkillCode,E.SourceKey?E.SourceKey:C.SkillCode,E.Magnitude,EffectiveAttack,E.IntervalSeconds,E.Ticks,C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::StatMod&&E.DurationSeconds>0.)
+                TargetCombat->Model->Effects().ApplyStatMod(C.Id.Action.Source,E.SourceKey?E.SourceKey:C.SkillCode,E.StatMod,E.Magnitude,E.DurationSeconds,C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::StateTag&&E.DurationSeconds>0.)
+                TargetCombat->Model->Effects().GrantTag(E.Tag,E.DurationSeconds,C.TimestampSeconds);
+        }
+    }
+    if(Defense!=EDefense::Parry && SourceCombat && SourceCombat->Model && SourceVital->IsAlive(C.Id.Action.Source))
+    {
+        using namespace AnimeMMORPG::U06;
+        for(const auto& E:SelfEffects)
+        {
+            if(E.Kind==EEffectKind::Heal)SourceVital->ApplyHeal(FMath::RoundToInt(E.Magnitude),C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::Shield&&E.DurationSeconds>0.)SourceVital->AddSkillShield(E.SourceKey?E.SourceKey:C.SkillCode,FMath::RoundToInt(E.Magnitude),C.TimestampSeconds+E.DurationSeconds,C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::StatMod&&E.DurationSeconds>0.)SourceCombat->Model->Effects().ApplyStatMod(C.Id.Action.Source,E.SourceKey?E.SourceKey:C.SkillCode,E.StatMod,E.Magnitude,E.DurationSeconds,C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::StateTag&&E.DurationSeconds>0.)SourceCombat->Model->Effects().GrantTag(E.Tag,E.DurationSeconds,C.TimestampSeconds);
+            else if(E.Kind==EEffectKind::AmmoAction)SourceCombat->Model->Ammo().Refill(FMath::RoundToInt(E.Magnitude),E.AmmoAction==EAmmoActionKind::RefillFull);
+        }
+    }
     if(const auto* Fixture=DefenseFixtureHits.Find(C.Id.Action))
         if(TargetCombat && TargetCombat->Model && !Result.bDied && Defense==EDefense::Hit)
         {
@@ -430,23 +528,117 @@ void UU02CollisionWorld::EmitInterval(UU02CombatComponent* C,const AnimeMMORPG::
     C->LastInterval=Slice;++C->IntervalCount;C->Publish(I.End);
     C->OnActiveInterval.Broadcast(I.Identity,Slice);
 }
+void UU02CollisionWorld::SpawnDueEntities(double At)
+{
+    using namespace AnimeMMORPG::U06;
+    for(auto& Source:Sources)if(auto* C=Source.Component.Get())if(C->Model&&C->Model->Time()<=At)
+    {
+        const auto* A=C->Model->Current();if(!A)continue;
+        if(!Ledger.IsAlive(A->Identity.Source))continue;
+        const auto& S=A->GetSkillDefinition();
+        for(const auto& W:S.Windows)
+        {
+            if(W.Delivery.Kind!=EDeliveryKind::Projectile&&W.Delivery.Kind!=EDeliveryKind::Trap&&W.Delivery.Kind!=EDeliveryKind::Zone)continue;
+            const double SpawnAt=A->Start+W.ActiveStart;
+            if(At<SpawnAt||SpawnAt>=A->Cutoff)continue;
+            auto& SpawnedSet=SpawnedEntityWindows.FindOrAdd(A->Identity);
+            if(SpawnedSet.Contains(W.HitIndex))continue;
+            SpawnedSet.Add(W.HitIndex);
+            auto* Pawn=CastChecked<AU01Character>(C->GetOwner());
+            const FVector FootPos=Feet(Pawn);
+            const FVector AimDir=FRotator(A->AimPitch,A->Yaw,0.).Vector().GetSafeNormal();
+            if(W.Delivery.Kind==EDeliveryKind::Projectile)
+            {
+                const FVector BaseOrigin=FootPos+FVector(0.,0.,135.);
+                FVector SpawnPos=BaseOrigin;
+                const FVector MuzzleTest=BaseOrigin+AimDir*35.;
+                FCollisionQueryParams Params(SCENE_QUERY_STAT(U06Muzzle),false);
+                for(const auto& Weak:IgnoredObstructionComponents)if(auto* Comp=Weak.Get())Params.AddIgnoredComponent(Comp);
+                if(!GetWorld()->LineTraceTestByChannel(BaseOrigin,MuzzleTest,ECC_GameTraceChannel2,Params)&&EnvironmentLineClear(BaseOrigin,MuzzleTest))
+                    SpawnPos=MuzzleTest;
+                EntityWorld.SpawnProjectile(GetWorld(),Pawn,A->Identity,S.Id,S.Version,W.HitIndex,W.RawDamage,W.bBlockable,W.bParryable,W.bInterrupt,W.Delivery,W.OnHitTargetEffects,W.OnHitSelfEffects,SpawnPos,AimDir,SpawnAt);
+            }
+            else
+            {
+                const FVector StartEye=FootPos+FVector(0.,0.,135.);
+                const FVector FlatAim=FRotator(0.,A->Yaw,0.).Vector().GetSafeNormal2D();
+                FVector TargetPt=FootPos+FlatAim*FMath::Min(W.Delivery.DeployMaxRangeCm,400.);
+                if(A->AimPitch<-5.)
+                {
+                    const double Dist=FMath::Clamp(135./FMath::Sin(FMath::DegreesToRadians(-A->AimPitch)),50.,W.Delivery.DeployMaxRangeCm);
+                    TargetPt=FootPos+FlatAim*Dist;
+                }
+                FHitResult Wall;FCollisionQueryParams Params(SCENE_QUERY_STAT(U06Deploy),false);
+                for(const auto& Weak:IgnoredObstructionComponents)if(auto* Comp=Weak.Get())Params.AddIgnoredComponent(Comp);
+                if(GetWorld()->LineTraceSingleByChannel(Wall,StartEye,TargetPt+FVector(0.,0.,40.),ECC_GameTraceChannel2,Params))
+                    TargetPt=FVector(Wall.ImpactPoint.X,Wall.ImpactPoint.Y,FootPos.Z);
+                const auto EKind=W.Delivery.Kind==EDeliveryKind::Trap?ECombatEntityKind::Trap:ECombatEntityKind::Zone;
+                EntityWorld.SpawnTrapOrZone(GetWorld(),Pawn,EKind,A->Identity,S.Id,S.Version,W.HitIndex,W.RawDamage,W.bBlockable,W.bParryable,W.bInterrupt,W.Delivery,W.OnHitTargetEffects,W.OnHitSelfEffects,TargetPt,SpawnAt);
+            }
+        }
+    }
+}
 void UU02CollisionWorld::CollectCurrent(double Through,TArray<FHitCandidate>& Out)
 {
+    using namespace AnimeMMORPG::U06;
     for(auto& Source:Sources)if(auto* C=Source.Component.Get())if(C->Model&&C->Model->Time()<=SimulationTime)
     {
         C->RememberCurrent(SimulationTime);ObserveCombat(C);
-        const auto* A=C->Model->Current();if(!A)continue;const auto& D=A->GetDefinition();
-        const double Begin=FMath::Max(SimulationTime,A->Start+D.ActiveStart);
-        const double End=FMath::Min(Through,FMath::Min(A->Start+D.ActiveEnd,A->Cutoff));
-        if(Begin>End||Begin>=A->Start+D.ActiveEnd||Begin>=A->Cutoff)continue;
-        FPending P;P.Component=C;P.Action=A->Identity;P.Yaw=A->Yaw;
-        P.DefinitionId=uint8(D.Id);P.DefinitionVersion=D.Version;P.RawDamage=D.RawDamage;
-        P.bBlockable=D.bBlockable;P.bParryable=D.bParryable;P.bInterrupt=D.bInterrupt;
-        P.Slice.bEvaluate=true;P.Slice.BeginSeconds=Begin;P.Slice.EndSeconds=End;
-        P.Slice.bEndExclusive=End==A->Start+D.ActiveEnd||End==A->Cutoff;
-        const double Span=CurrentTime-PreviousTime;
-        P.Slice.BeginAlpha=Span>0?(Begin-PreviousTime)/Span:1;P.Slice.EndAlpha=Span>0?(End-PreviousTime)/Span:1;
-        CollectHitCandidates(P,Out);
+        const auto* A=C->Model->Current();if(!A)continue;
+        const auto& D=A->GetDefinition();const auto& S=A->GetSkillDefinition();
+        for(const auto& W:S.Windows)
+        {
+            if(W.Delivery.Kind==EDeliveryKind::SelfUtility||W.Delivery.Kind==EDeliveryKind::Projectile||W.Delivery.Kind==EDeliveryKind::Trap||W.Delivery.Kind==EDeliveryKind::Zone)continue;
+            const double Begin=FMath::Max(SimulationTime,A->Start+W.ActiveStart);
+            const double End=FMath::Min(Through,FMath::Min(A->Start+W.ActiveEnd,A->Cutoff));
+            if(Begin>End||Begin>=A->Start+W.ActiveEnd||Begin>=A->Cutoff)continue;
+            FPending P;P.Component=C;P.Action=A->Identity;P.Yaw=A->Yaw;
+            P.DefinitionId=uint8(D.Id);P.DefinitionVersion=S.Version;P.RawDamage=W.RawDamage;
+            P.bBlockable=W.bBlockable;P.bParryable=W.bParryable;P.bInterrupt=W.bInterrupt;
+            P.HitIndex=W.HitIndex;P.SkillCode=S.Id.Code;P.Delivery=W.Delivery;
+            P.Slice.bEvaluate=true;P.Slice.BeginSeconds=Begin;P.Slice.EndSeconds=End;
+            P.Slice.bEndExclusive=End==A->Start+W.ActiveEnd||End==A->Cutoff;
+            const double Span=CurrentTime-PreviousTime;
+            P.Slice.BeginAlpha=Span>0?(Begin-PreviousTime)/Span:1;P.Slice.EndAlpha=Span>0?(End-PreviousTime)/Span:1;
+            CollectHitCandidates(P,Out);
+        }
+    }
+    if(!EntityWorld.GetEntities().IsEmpty())
+    {
+        TArray<FHurtboxSample> Samples;
+        Samples.Reserve(Hurts.Num());
+        auto SamplePos=[&](FVector Prev,FVector Curr,double At)
+        {return FMath::Lerp(Prev,Curr,CurrentTime>PreviousTime?FMath::Clamp((At-PreviousTime)/(CurrentTime-PreviousTime),0.,1.):1.);};
+        for(const auto& H:Hurts)
+        {
+            auto* Shape=H.Component.Get();
+            if(!Shape||!Shape->IsQueryCollisionEnabled()||Shape->GetOwner()->IsActorBeingDestroyed()||H.AvailableFrom>Through)continue;
+            FHurtboxSample HS;
+            HS.Life=H.Current.Life;HS.HurtboxId=Shape->StableHurtboxId;HS.Radius=H.Current.Radius;HS.Owner=Shape->GetOwner();
+            const bool Continuous=H.Previous.Life==H.Current.Life&&H.Previous.Epoch==H.Current.Epoch;
+            HS.Center0=Continuous?SamplePos(H.Previous.Position,H.Current.Position,SimulationTime):H.Current.Position;
+            HS.Center1=Continuous?SamplePos(H.Previous.Position,H.Current.Position,Through):H.Current.Position;
+            if(auto* TargetPawn=Cast<AU01Character>(Shape->GetOwner()))
+            {
+                if(auto* M=TargetPawn->GetU01Movement();M->HasDodgePlan())
+                {
+                    const FVector Rel=Shape->GetComponentLocation()-TargetPawn->GetActorLocation();
+                    HS.Center0=M->DodgePositionAt(SimulationTime)+Rel;
+                    HS.Center1=M->DodgePositionAt(Through)+Rel;
+                }
+            }
+            Samples.Add(HS);
+        }
+        auto CanDmg=[this](const AActor* Src,const AActor* Tgt)
+        {
+            const bool EncPair=AU03Encounter::ForSubject(Src)||AU03Encounter::ForSubject(Tgt);
+            if(EncPair)return AU03Encounter::CanDamage(Src,Tgt);
+            if(Cast<AU01Character>(Tgt)&&!bCharacterFixtureTargets&&!DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==Src&&E.Target.Get()==Tgt)||(E.Actor.Get()==Tgt&&E.Target.Get()==Src);}))return false;
+            return true;
+        };
+        auto SrcAlive=[this](FLifeId Life){return Ledger.IsAlive(Life);};
+        auto ClearCheck=[this](FVector O,FVector C,double R){return Unobstructed(O,C,R);};
+        EntityWorld.CollectContacts(SimulationTime,Through,Samples,CanDmg,SrcAlive,ClearCheck,Out);
     }
     Out.RemoveAll([&](const FHitCandidate& Hit)
     {
@@ -504,22 +696,29 @@ void UU02CollisionWorld::DrainAt(double Now)
     };
     while(First||SimulationTime<Now)
     {
-        First=false;double Boundary=Now;
+        First=false;SpawnDueEntities(SimulationTime);double Boundary=Now;
         for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model)
         {if(C->Model->Time()>SimulationTime)Boundary=FMath::Min(Boundary,C->Model->Time());else Boundary=FMath::Min(Boundary,C->Model->NextBoundaryThrough(Now));}
         for(const auto& E:LifecycleEvents)if(E.At>=SimulationTime)Boundary=FMath::Min(Boundary,E.At);
         TArray<AActor*> BatchPawns;
-        for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model&&C->Model->Dodge().Moving(SimulationTime))BatchPawns.Add(C->GetOwner());
+        for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model&&(C->Model->Dodge().Moving(SimulationTime)||C->Model->SkillMotion().Moving(SimulationTime)))BatchPawns.Add(C->GetOwner());
         for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model)
         {
             const auto& D=C->Model->Dodge();
+            const auto& SM=C->Model->SkillMotion();
             auto* Motor=C->Character()->GetU01Movement();
-            if(Motor->HasDodgePlan()&&!D.Moving(SimulationTime))
+            const bool bAnyMotion=D.Moving(SimulationTime)||SM.Moving(SimulationTime);
+            if(Motor->HasDodgePlan()&&!bAnyMotion)
             {
                 S.Previous.Position=S.Current.Position=Feet(C->Character());
                 for(auto& H:Hurts)if(auto* Shape=H.Component.Get())if(Shape->GetOwner()==C->GetOwner())H.Previous.Position=H.Current.Position=Shape->GetComponentLocation();
             }
-            Motor->PlanDodge(SimulationTime,D.Moving(SimulationTime)?FMath::Min(D.MotionEnd,SimulationTime+1./240.):SimulationTime,D.Direction,C->Model->GetLife().Generation,D.Sequence,BatchPawns);
+            if(D.Moving(SimulationTime))
+                Motor->PlanDodge(SimulationTime,FMath::Min(D.MotionEnd,SimulationTime+1./240.),D.Direction,C->Model->GetLife().Generation,D.Sequence,BatchPawns);
+            else if(SM.Moving(SimulationTime))
+                Motor->PlanAuthorityMotion(SimulationTime,FMath::Min(SM.End,SimulationTime+1./240.),SM.Direction,SM.SpeedCmPerSec,C->Model->GetLife().Generation,SM.Sequence+1000000ull,BatchPawns);
+            else
+                Motor->PlanDodge(SimulationTime,SimulationTime,D.Direction,C->Model->GetLife().Generation,D.Sequence,BatchPawns);
             Boundary=Motor->NextDodgePathBoundary(SimulationTime,Boundary);
         }
         // Solve moving capsules simultaneously. Previews ignore the other active
@@ -550,6 +749,19 @@ void UU02CollisionWorld::DrainAt(double Now)
             if(Earliest.GetValue()>SimulationTime)Boundary=FMath::Min(Boundary,Earliest.GetValue());
         }
         for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)Boundary=FMath::Min(Boundary,E->NextBoundary(SimulationTime,Boundary,EncounterFeet,Triangles));
+        if(!EntityWorld.GetEntities().IsEmpty())
+        {
+            auto FirstWall=[this](FVector A,FVector B)->TOptional<double>
+            {
+                FCollisionQueryParams Params(SCENE_QUERY_STAT(U06EntityWall),false);
+                for(const auto& Weak:IgnoredObstructionComponents)if(auto* Comp=Weak.Get())Params.AddIgnoredComponent(Comp);
+                FHitResult Hit;
+                if(GetWorld()->LineTraceSingleByChannel(Hit,A,B,ECC_GameTraceChannel2,Params))
+                    return double(Hit.Time);
+                return {};
+            };
+            Boundary=EntityWorld.NextBoundary(SimulationTime,Boundary,FirstWall);
+        }
         TArray<FHitCandidate> Candidates;CollectCurrent(Boundary,Candidates);
         const double Stop=Candidates.IsEmpty()?Boundary:FMath::Min(Boundary,Candidates[0].TimestampSeconds);
         for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model&&C->Model->Time()<=Stop)
@@ -560,7 +772,9 @@ void UU02CollisionWorld::DrainAt(double Now)
         SimulationTime=Stop;
         for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model)
         {
-            auto* M=C->Character()->GetU01Movement();M->CommitDodge(Stop);
+            auto* M=C->Character()->GetU01Movement();
+            if(C->Model->Dodge().Moving(Stop)||Stop==C->Model->Dodge().MotionEnd)M->CommitDodge(Stop);
+            else if(C->Model->SkillMotion().Sequence)M->CommitAuthorityMotion(Stop,C->Model->GetLife().Generation,C->Model->SkillMotion().Sequence+1000000ull,false);
             if(M->HasDodgePlan()&&M->DodgeLostGround())ApplyLifecycle(C,Stop,AnimeMMORPG::U03::ECutoff::LostGround,false);
         }
         // Lifecycle mutation has an explicit authority timestamp and precedes new endpoint contact.
@@ -599,6 +813,28 @@ void UU02CollisionWorld::DrainAt(double Now)
             if(Candidates.IsEmpty())break;
             if(!Resolved){for(const auto& Hit:Candidates)if(ResolveHit(Hit))Resolved=true;if(!Resolved)break;Candidates.Empty();CollectCurrent(Stop,Candidates);if(Candidates.IsEmpty())break;}
         }
+        // Advance U06 DoTs/effects at committed barrier Stop before entity advance & completion.
+        {
+            auto IsAlivePred=[this](FLifeId Life){return Ledger.IsAlive(Life);};
+            for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model)
+            {
+                TArray<AnimeMMORPG::U06::FDueDoTTick> DueTicks;
+                C->Model->Effects().Advance(Stop,DueTicks,IsAlivePred);
+                if(!DueTicks.IsEmpty())
+                {
+                    if(auto* TV=C->GetOwner()->FindComponentByClass<UU02VitalComponent>())
+                    {
+                        const double DefBonus=C->Model->Effects().GetDefenseBonus(Stop);
+                        for(const auto& Tick:DueTicks)
+                        {
+                            if(!Ledger.IsAlive(Tick.SourceLife)||!TV->IsAlive(C->Model->GetLife()))continue;
+                            TV->ApplyResolvedDoT(Tick.RawDamage,Tick.AttackFactor,Tick.Timestamp,DefBonus);
+                        }
+                    }
+                }
+            }
+            EntityWorld.Advance(Stop,IsAlivePred);
+        }
         for(auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model&&C->Model->Time()==Stop)
         {
             FU03WorldCollector Collector;Collector.Emit=[this,C](const auto& I){EmitInterval(C,I);};
@@ -616,6 +852,7 @@ void UU02CollisionWorld::DrainAt(double Now)
     }
     // New input is admitted only AFTER the complete old world barrier at Now.
     for(auto& S:Sources)if(auto* C=S.Component.Get())C->ProcessQueuedIntents(Now);
+    SpawnDueEntities(Now);
     for(const auto& R:Hurts)if(auto* H=R.Component.Get())if(auto* V=H->GetOwner()->FindComponentByClass<UU02VitalComponent>())V->Refresh(Now);
     DrawVitalHUD();
 }

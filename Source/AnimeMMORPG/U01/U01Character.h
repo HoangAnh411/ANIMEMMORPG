@@ -33,6 +33,13 @@ public:
     void ApplyCombatAuthority(bool bLocked, bool bYawLocked, double YawDegrees);
     void ApplyFeintAuthority(bool Locked) { bFeintAuthority=Locked;if(Locked){bSprintRequested=false;JumpWindow.ClearInput();} }
     void ApplyDefenseAuthority(bool Guard,double Slow) { bGuardAuthority=Guard;SlowAuthority=Slow;if(Guard)JumpWindow.ClearInput(); }
+    void ApplyU06MovementAuthority(double SpeedMult,bool bReload,bool bAim,double CastMoveMult)
+    {
+        SkillSpeedMultAuthority=FMath::Clamp(SpeedMult,0.2,1.4);
+        bReloadAuthority=bReload;bAimAuthority=bAim;
+        CastMoveSpeedMultAuthority=FMath::Clamp(CastMoveMult,0.,1.);
+        if(bReload||bAim){bSprintRequested=false;JumpWindow.ClearInput();}
+    }
     void SetSprintRequested(bool bRequested) { bSprintRequested = bRequested && !IsMotorLocked() && !bFeintAuthority; }
     bool IsSprinting() const;
     virtual float GetMaxSpeed() const override;
@@ -53,7 +60,9 @@ public:
     // Authority-only swept walking preview. Deferred transforms/overlaps are reverted;
     // only CommitDodge moves the actor, at the world resolver's selected event time.
     void PlanDodge(double Begin,double End,FVector Direction,uint64 Life,uint64 Sequence,const TArray<AActor*>& BatchPawns={});
+    void PlanAuthorityMotion(double Begin,double End,FVector Direction,double SpeedCmPerSec,uint64 Life,uint64 Sequence,const TArray<AActor*>& BatchPawns={});
     void CommitDodge(double At);
+    void CommitAuthorityMotion(double At,uint64 ExpectedLife,uint64 ExpectedSequence,bool bEndEvent=false);
     bool HasDodgePlan() const { return bDodgePlan; }
     FVector DodgeOffsetAt(double At) const;
     FVector DodgePlanOrigin() const { return PlanOrigin; }
@@ -79,6 +88,9 @@ private:
     double CombatYawDegrees = 0;
     bool bGuardAuthority=false, bFeintAuthority=false;
     double SlowAuthority=0;
+    double SkillSpeedMultAuthority=1.;
+    bool bReloadAuthority=false, bAimAuthority=false;
+    double CastMoveSpeedMultAuthority=0.;
     bool bSprintRequested = false;
     bool bAttemptingJump = false;
     double FrameStartSeconds = 0;
@@ -97,7 +109,7 @@ private:
     double PlanClip=TNumericLimits<double>::Max();
     TArray<TWeakObjectPtr<AActor>> PlanBatch;
     void TrimNativeDodgePath(FVector Position);
-    void WalkDodge(float Seconds,FVector Direction);
+    void WalkDodge(float Seconds,FVector Direction,double SpeedCmPerSec=1200.);
 };
 
 UCLASS()

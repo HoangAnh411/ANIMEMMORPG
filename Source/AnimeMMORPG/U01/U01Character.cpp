@@ -91,7 +91,7 @@ void UU01CharacterMovement::PhysicsRotation(float DeltaSeconds)
 bool UU01CharacterMovement::IsSprinting() const
 {
     if(CharacterOwner&&CharacterOwner->GetLocalRole()==ROLE_SimulatedProxy)return CastChecked<AU01Character>(CharacterOwner)->bNetSprinting;
-    return !IsMotorLocked() && !bGuardAuthority && !bFeintAuthority && bSprintRequested && Acceleration.SizeSquared2D() > UE_SMALL_NUMBER;
+    return !IsMotorLocked() && !bGuardAuthority && !bFeintAuthority && !bReloadAuthority && !bAimAuthority && bSprintRequested && Acceleration.SizeSquared2D() > UE_SMALL_NUMBER;
 }
 
 float UU01CharacterMovement::GetMaxSpeed() const
@@ -99,7 +99,19 @@ float UU01CharacterMovement::GetMaxSpeed() const
 #if !UE_BUILD_SHIPPING
     if(CharacterOwner&&CharacterOwner->GetLocalRole()==ROLE_AutonomousProxy&&ProbeSpeed>0)return ProbeSpeed;
 #endif
-    return IsMotorLocked() ? 0.f : float((CharacterOwner&&CharacterOwner->IsA<AU03Monster>()?300.:(bGuardAuthority?200.:(IsSprinting()?700.:500.)))*(1.-SlowAuthority));
+    if (IsMotorLocked())
+    {
+        // U06.01: allow explicit data-driven movement during cast ONLY when CastMoveSpeedMultAuthority > 0 and no non-combat lock.
+        if (CastMoveSpeedMultAuthority > 0. && (GetLockMask() & ~uint8(EU01MotorLock::Combat)) == 0)
+            return float(500. * CastMoveSpeedMultAuthority * SkillSpeedMultAuthority * (1. - SlowAuthority));
+        return 0.f;
+    }
+    const double Base = (CharacterOwner && CharacterOwner->IsA<AU03Monster>()) ? 300.
+        : bGuardAuthority ? 200.
+        : bAimAuthority ? 250.
+        : bReloadAuthority ? 300.
+        : (IsSprinting() ? 700. : 500.);
+    return float(Base * SkillSpeedMultAuthority * (1. - SlowAuthority));
 }
 
 void UU01CharacterMovement::PerformMovement(float DeltaSeconds)
@@ -108,7 +120,7 @@ void UU01CharacterMovement::PerformMovement(float DeltaSeconds)
     // within this interval, rather than at the frame-end world time twice.
     FrameStartSeconds = SimulationSeconds;
     FrameDeltaSeconds = DeltaSeconds;
-    if (IsMotorLocked())
+    if (IsMotorLocked() && !(CastMoveSpeedMultAuthority > 0. && (GetLockMask() & ~uint8(EU01MotorLock::Combat)) == 0))
     {
         Acceleration = FVector::ZeroVector;
         Velocity.X = Velocity.Y = 0;

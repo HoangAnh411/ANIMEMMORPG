@@ -6,6 +6,8 @@
 #include "U02VitalModel.h"
 #include "U03/U03ActionModel.h"
 #include "U04/U04C1Profile.h"
+#include "U06/U06SkillTypes.h"
+#include "U06/U06CombatEntity.h"
 #include "U02CollisionWorld.generated.h"
 
 class UU02CombatComponent;
@@ -34,6 +36,8 @@ public:
     bool FixtureSpend(UU02CombatComponent* Combat,AnimeMMORPG::U03::EAction Skill);
 
     void MarkDead(AnimeMMORPG::U02::FLifeId Life);
+    void RevokeAllForBuildSwitch(const FGuid& PawnId, double At);
+    const AnimeMMORPG::U06::FCombatEntityWorld& GetEntityWorld() const { return EntityWorld; }
     void RebaseResetSubject(AActor* Subject); // after authority reset drained the old batch
     bool SelectDebugAction(uint64 Sequence); // lab diagnostics only, 0 selects next local action
     void DrawSelectedAction();
@@ -68,6 +72,7 @@ private:
     friend struct FU02CollisionTestAccess;
     friend struct FU02EVitalWorldAccess;
     friend struct FU03RuntimeAccess;
+    friend struct FU06A1Access;
     struct FPose
     {
         FVector Position=FVector::ZeroVector;
@@ -96,6 +101,8 @@ private:
         double Yaw=0;
         uint8 DefinitionId=0; uint32 DefinitionVersion=1; int32 RawDamage=60;
         bool bBlockable=true,bParryable=true,bInterrupt=false;
+        uint16 HitIndex=0; uint32 SkillCode=0;
+        AnimeMMORPG::U06::FDeliverySpec Delivery;
     };
     struct FEnvironment
     {
@@ -111,6 +118,8 @@ private:
     TArray<TWeakObjectPtr<UPrimitiveComponent>> IgnoredObstructionComponents;
     TArray<AnimeMMORPG::U02::FTriangle> Triangles;
     AnimeMMORPG::U02::FResolveLedger Ledger;
+    AnimeMMORPG::U06::FCombatEntityWorld EntityWorld;
+    TMap<AnimeMMORPG::U02::FActionId, TSet<uint16>> SpawnedEntityWindows;
     FDelegateHandle TickHandle;
     double PreviousTime=0,CurrentTime=-1;
     bool bDraining=false;
@@ -124,6 +133,7 @@ private:
     struct FDefenseEnemy {TWeakObjectPtr<AU01Character> Actor;TWeakObjectPtr<AU01Character> Target;FString Label;double Next=0;};
     TArray<FDefenseEnemy> DefenseEnemies;
     void EmitInterval(UU02CombatComponent* Combat,const AnimeMMORPG::U03::FActiveInterval& Interval);
+    void SpawnDueEntities(double At);
     void CollectCurrent(double Through,TArray<AnimeMMORPG::U02::FHitCandidate>& Out);
 
     TWeakObjectPtr<AActor> HUDTarget;

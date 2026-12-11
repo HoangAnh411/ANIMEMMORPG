@@ -16,6 +16,7 @@ EAdmission FTimelineModel::AdmitDodge(const FCombatIntent& I)
     }
     // All replacement conditions are validated before mutating an existing attack.
     if(Action){Action->Cancel(ECutoff::Dodge,Now,true);Action.Reset();}
+    AmmoState.CancelReload();bAiming=false;SkillMotionState.End=FMath::Min(SkillMotionState.End,Now);
     Pending.Reset();PendingDodge.Reset();GraceEnd=0;NextCombo=EAction::Attack1;
     const FVector2D Local=I.Direction.GetSafeNormal();
     const FRotator Aim(0,I.AimYaw,0);
@@ -36,13 +37,41 @@ const FActionDefinition& Definition(EAction Id)
     check(static_cast<uint8>(Id)<UE_ARRAY_COUNT(Table));
     return Table[static_cast<uint8>(Id)];
 }
+namespace
+{
+FActionDefinition LegacyAdapterFromSkill(const U06::FSkillDefinition& S)
+{
+    FActionDefinition Out;
+    Out.Id = S.LegacyActionId < 6 ? static_cast<EAction>(S.LegacyActionId) : EAction::Q;
+    Out.Version = S.Version;
+    Out.ActiveStart = S.FirstActiveStart();
+    Out.ActiveEnd = S.LastActiveEnd();
+    Out.Duration = S.Duration;
+    Out.RawDamage = S.Windows.IsEmpty() ? 0 : S.Windows[0].RawDamage;
+    Out.Cost = S.EnergyCost;
+    Out.Cooldown = S.Cooldown;
+    if (!S.Windows.IsEmpty())
+    {
+        Out.HalfExtentsCm = S.Windows[0].Delivery.HalfExtentsCm;
+        Out.CenterFromFeetCm = S.Windows[0].Delivery.CenterFromFeetCm;
+        Out.bBlockable = S.Windows[0].bBlockable;
+        Out.bParryable = S.Windows[0].bParryable;
+        Out.bInterrupt = S.Windows[0].bInterrupt;
+    }
+    return Out;
+}
+}
 FActionInstance::FActionInstance(EAction Id,U02::FActionId InIdentity,double InStart,double InYaw)
-    : Identity(InIdentity),Start(InStart),Yaw(InYaw),Rules(Definition(Id)) {}
+    : Identity(InIdentity),Start(InStart),Yaw(InYaw),Rules(Definition(Id)),SkillRules(U06::FSkillRegistry::FromLegacyAction(static_cast<uint8>(Id))),bCustomSkill(false) {}
+FActionInstance::FActionInstance(const U06::FSkillDefinition& InSkill,U02::FActionId InIdentity,double InStart,double InYaw,double InAimPitch,uint8 InSkillSlot)
+    : Identity(InIdentity),Start(InStart),Yaw(InYaw),AimPitch(InAimPitch),SkillSlot(InSkillSlot),Rules(LegacyAdapterFromSkill(InSkill)),SkillRules(InSkill),bCustomSkill(true) {}
 bool FActionInstance::Cancel(ECutoff Reason,double T,bool Valid)
 {
     if(!FMath::IsFinite(T)||T<Start||T>=End()||T>=Cutoff) return false;
-    if(Reason==ECutoff::Feint && Rules.Id!=EAction::Q)return false;
-    if(Rules.Id==EAction::Monster && (Reason==ECutoff::Dodge||Reason==ECutoff::Guard))return false;
+    if(Reason==ECutoff::Feint && !SkillRules.Policy.bCanFeint)return false;
+    if(Reason==ECutoff::Dodge && !SkillRules.Policy.bCanCancelByDodgeInStartup)return false;
+    if(Reason==ECutoff::Guard && !SkillRules.Policy.bCanCancelByGuardInStartup)return false;
+    if(Reason==ECutoff::Interrupt && !SkillRules.Policy.bInterruptibleStartup)return false;
     if(Reason==ECutoff::Dodge||Reason==ECutoff::Guard||Reason==ECutoff::Interrupt||Reason==ECutoff::Feint)
         if(!Valid||!Startup(T)) return false;
     Cutoff=T; return true;
@@ -64,11 +93,58 @@ bool FResourceModel::Spend(const FActionDefinition& D,double T)
     if(D.Cost>0){Value-=D.Cost;RegenStart=T+1.;}
     Ready[static_cast<uint8>(D.Id)]=T+D.Cooldown; return true;
 }
+bool FResourceModel::SpendEnergy(double Cost,double T)
+{
+    if(!Advance(T)||!FMath::IsFinite(Cost)||Cost<0.||Value<Cost) return false;
+    if(Cost>0.){Value-=Cost;RegenStart=T+1.;}
+    return true;
+}
+bool FResourceModel::RestoreEnergy(double Amount,double T)
+{
+    if(!Advance(T)||!FMath::IsFinite(Amount)||Amount<=0.) return false;
+    Value=FMath::Min(100.,Value+Amount);
+    return true;
+}
 void FTimelineModel::Start(EAction Id,double T,double Yaw)
 {
     Action=MakeUnique<FActionInstance>(Id,U02::FActionId{Life,++Next},T,FRotator::NormalizeAxis(Yaw));
     if(Id<=EAction::Attack3) NextCombo=Id==EAction::Attack3?EAction::Attack1:static_cast<EAction>(static_cast<uint8>(Id)+1);
     else NextCombo=EAction::Attack1;
+}
+void FTimelineModel::StartSkill(const U06::FSkillDefinition& Resolved,double T,double Yaw,double Pitch,uint8 Slot,FVector2D MoveDir)
+{
+    const double ClampedPitch=FMath::Clamp(FMath::IsFinite(Pitch)?Pitch:0.,-85.,85.);
+    Action=MakeUnique<FActionInstance>(Resolved,U02::FActionId{Life,++Next},T,FRotator::NormalizeAxis(Yaw),ClampedPitch,Slot);
+    if(!Resolved.bIsNormalAttack) NextCombo=EAction::Attack1;
+    if(Resolved.Motion.bEnabled && Resolved.Motion.SpeedCmPerSec()>0.)
+    {
+        const FRotator Aim(0.,Action->Yaw,0.);
+        FVector Dir=Aim.Vector();
+        if(Resolved.Motion.DirectionMode==U06::EMotionDirectionMode::AimBackward) Dir=-Aim.Vector();
+        else if(Resolved.Motion.DirectionMode==U06::EMotionDirectionMode::MoveInputOrBackward)
+        {
+            const FVector2D Local=MoveDir.GetSafeNormal();
+            Dir=Local.IsNearlyZero()?-Aim.Vector():Aim.RotateVector(FVector(Local.X,Local.Y,0.));
+        }
+        ++SkillMotionState.Sequence;
+        SkillMotionState.Start=T+Resolved.Motion.StartOffsetSeconds;
+        SkillMotionState.End=T+Resolved.Motion.EndOffsetSeconds;
+        SkillMotionState.SpeedCmPerSec=Resolved.Motion.SpeedCmPerSec();
+        SkillMotionState.Direction=Dir.GetSafeNormal2D();
+        SkillMotionState.bStopOnPawnContact=Resolved.Motion.bStopOnPawnContact;
+    }
+    for(const auto& E:Resolved.OnCastSelfEffects)
+    {
+        if(E.Kind==U06::EEffectKind::StatMod)
+            EffectContainer.ApplyStatMod(Life,E.SourceKey?E.SourceKey:Resolved.Id.Code,E.StatMod,E.Magnitude,E.DurationSeconds,T);
+        else if(E.Kind==U06::EEffectKind::StateTag)
+            EffectContainer.GrantTag(E.Tag,E.DurationSeconds,T);
+        else if(E.Kind==U06::EEffectKind::AmmoAction)
+            AmmoState.Refill(int32(E.Magnitude),E.AmmoAction==U06::EAmmoActionKind::RefillFull);
+        else
+            PendingCastSelfEffects.Add(E);
+    }
+    if(Resolved.Policy.bCountsAsHostile) LoadoutState.MarkHostile(T);
 }
 bool FTimelineModel::Advance(double T, ITimelineResolver& Resolver)
 {
@@ -109,15 +185,19 @@ void FTimelineModel::CompleteCurrent(ITimelineResolver& Resolver)
     if (Action)
     {
         const auto& D = Action->GetDefinition();
-        if (Now >= Action->Start + D.ActiveStart && Now < Action->Start + D.ActiveEnd && Now < Action->Cutoff)
-            Resolver.ResolveInterval({Action->Identity,D.Id,D.RawDamage,Now,Now,Action->Yaw,false,D.bBlockable,D.bParryable,D.bInterrupt,D.Version});
+        const auto& S = Action->GetSkillDefinition();
+        for (const auto& W : S.Windows)
+        {
+            if (Now >= Action->Start + W.ActiveStart && Now < Action->Start + W.ActiveEnd && Now < Action->Cutoff)
+                Resolver.ResolveInterval({Action->Identity,D.Id,W.RawDamage,Now,Now,Action->Yaw,false,W.bBlockable,W.bParryable,W.bInterrupt,S.Version,W.HitIndex,S.Id.Code});
+        }
         const bool Cancelled = Now >= Action->Cutoff;
         if (Cancelled || Now >= Action->End())
         {
             const bool Natural = !Cancelled;
               Resolver.ObserveCompletion(*Action,Natural);
             const double End = Natural ? Action->End() : Action->Cutoff;
-            GraceEnd = Natural && bGrounded && !bDead && D.Id <= EAction::Attack3 ? End + .15 : 0;
+            GraceEnd = Natural && bGrounded && !bDead && !Action->IsCustomSkill() && D.Id <= EAction::Attack3 ? End + .15 : 0;
             Action.Reset();
             if (Natural && bGrounded && !bDead && Pending.IsSet() && Pending->Receive + .15 > End)
             {
@@ -136,25 +216,43 @@ void FTimelineModel::DeliverBefore(double Stop, ITimelineResolver& Resolver)
     if (Action && Stop > Now)
     {
         const auto& D = Action->GetDefinition();
-        const double Begin = FMath::Max(Now, Action->Start + D.ActiveStart);
-        const double End = FMath::Min(Stop, FMath::Min(Action->Start + D.ActiveEnd, Action->Cutoff));
-        if (Begin < End)
-            Resolver.ResolveInterval({Action->Identity,D.Id,D.RawDamage,Begin,End,Action->Yaw,true,D.bBlockable,D.bParryable,D.bInterrupt,D.Version});
+        const auto& S = Action->GetSkillDefinition();
+        for (const auto& W : S.Windows)
+        {
+            const double Begin = FMath::Max(Now, Action->Start + W.ActiveStart);
+            const double End = FMath::Min(Stop, FMath::Min(Action->Start + W.ActiveEnd, Action->Cutoff));
+            if (Begin < End)
+                Resolver.ResolveInterval({Action->Identity,D.Id,W.RawDamage,Begin,End,Action->Yaw,true,W.bBlockable,W.bParryable,W.bInterrupt,S.Version,W.HitIndex,S.Id.Code});
+        }
     }
     Resource.Advance(Stop);
     DefenseState.Advance(Stop);
     DodgeState.Recharge(Stop);
+    AmmoState.Advance(Stop);
+    CooldownBook.Advance(Stop);
+    if (bAiming && Stop >= AimStartSeconds + 0.25 && !EffectContainer.HasTag(U06::ESkillTag::AimSteady, Stop))
+        EffectContainer.GrantTag(U06::ESkillTag::AimSteady, 3600., Stop);
     Now = Stop;
 }
 double FTimelineModel::NextBoundaryThrough(double T) const
 {
     double Boundary = DefenseState.Boundary(Now,T);
+    Boundary = FMath::Min(Boundary, AmmoState.Boundary(Now, T));
+    Boundary = FMath::Min(Boundary, CooldownBook.Boundary(Now, T));
+    Boundary = FMath::Min(Boundary, EffectContainer.Boundary(Now, T));
     auto Split = [&](double At) { if (At > Now) Boundary = FMath::Min(Boundary, At); };
-    if (Action) { const auto& D=Action->GetDefinition(); Split(Action->Start+D.ActiveStart); Split(Action->Start+D.ActiveEnd); Split(Action->End()); }
+    if (Action)
+    {
+        const auto& S = Action->GetSkillDefinition();
+        for (const auto& W : S.Windows) { Split(Action->Start + W.ActiveStart); Split(Action->Start + W.ActiveEnd); }
+        Split(Action->End());
+    }
     if (Pending.IsSet()) Split(Pending->Receive+.15);
     if (!Action) Split(GraceEnd);
     Split(FeintState.LockEnd);
     Split(DodgeState.MotionEnd);Split(DodgeState.LockEnd);Split(DodgeState.NextStart);
+    if (SkillMotionState.Sequence) { Split(SkillMotionState.Start); Split(SkillMotionState.End); }
+    if (bAiming) Split(AimStartSeconds + 0.25);
     if(DodgeState.Charges<2)Split(DodgeState.RestoreAt);
     if(PendingDodge.IsSet())Split(PendingDodge->Receive+.15);
     return Boundary;
@@ -183,7 +281,35 @@ bool FTimelineModel::ResetLife(U02::FLifeId NewLife,double T)
 {
     if(bBarrierOpen||bAdvancing||T<Now||NewLife.Pawn!=Life.Pawn||NewLife.Generation<=Life.Generation)return false;
     Life=NewLife;Now=T;Action.Reset();Pending.Reset();NextCombo=EAction::Attack1;GraceEnd=0;
-    bDead=false;bGrounded=true;FeintState=FFeintState();Resource=FResourceModel();DefenseState=FDefenseState();DefenseState.Last=T;DefenseState.FreeSince=T;DodgeState=FDodgeState();PendingDodge.Reset();Next=0;return true;
+    bDead=false;bGrounded=true;FeintState=FFeintState();Resource=FResourceModel();DefenseState=FDefenseState();DefenseState.Last=T;DefenseState.FreeSince=T;DodgeState=FDodgeState();PendingDodge.Reset();
+    AmmoState.ResetFull();CooldownBook.Reset();EffectContainer.ClearAll();SkillMotionState=FSkillMotionState();bAiming=false;AimStartSeconds=0.;PendingCastSelfEffects.Empty();Next=0;return true;
+}
+bool FTimelineModel::SwitchBuildClean(U06::EProfession NewProf,U06::ESpecTag NewSpec,const TArray<U06::FSkillId>& NewSlots,double T,FString& OutReason)
+{
+    if(bBarrierOpen||bAdvancing||bDead||!FMath::IsFinite(T)||T<Now)
+    {
+        OutReason=TEXT("Không thể đổi nghề/bộ kỹ năng lúc này.");
+        return false;
+    }
+    if(DefenseState.Locked(T))
+    {
+        OutReason=TEXT("Không thể đổi nghề/bộ kỹ năng khi đang bị khống chế cứng.");
+        return false;
+    }
+    const auto Pool=SkillRegistry.AllowedPool(NewProf,NewSpec);
+    if(!LoadoutState.ApplySwitch(NewProf,NewSpec,NewSlots,Pool,T,OutReason)) return false;
+    Action.Reset();Pending.Reset();PendingDodge.Reset();NextCombo=EAction::Attack1;GraceEnd=0;
+    FeintState=FFeintState();
+    DefenseState=FDefenseState();DefenseState.Last=T;DefenseState.FreeSince=T;
+    DodgeState=FDodgeState();
+    SkillMotionState=FSkillMotionState();
+    bAiming=false;AimStartSeconds=0.;
+    Resource.ResetAt(T);
+    CooldownBook.Reset();
+    EffectContainer.ClearAll();
+    PendingCastSelfEffects.Empty();
+    AmmoState.Configure(LoadoutState.Capabilities);
+    return true;
 }
 bool FTimelineModel::CancelCurrent(ECutoff Reason, bool Valid)
 {
@@ -191,15 +317,25 @@ bool FTimelineModel::CancelCurrent(ECutoff Reason, bool Valid)
     const bool Lifecycle = Reason == ECutoff::Death || Reason == ECutoff::LostGround || Reason == ECutoff::HardCC || Reason == ECutoff::Return;
     if (Lifecycle)
     {
-        if (Reason == ECutoff::Death){bDead = true;DefenseState.EndHard(Now);DefenseState.Slows.Empty();}
+        if (Reason == ECutoff::Death){bDead = true;DefenseState.EndHard(Now);DefenseState.Slows.Empty();EffectContainer.ClearAll();}
         else if(Reason==ECutoff::LostGround)bGrounded = false;
         DefenseState.DropGuard();
+        AmmoState.CancelReload();
+        bAiming = false;
+        EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady, Now);
+        SkillMotionState.End = FMath::Min(SkillMotionState.End, Now);
         // Lifecycle state and combo invalidation do not depend on an old action's window.
         Pending.Reset(); NextCombo = EAction::Attack1; GraceEnd = 0;
         PendingDodge.Reset();DodgeState.MotionEnd=FMath::Min(DodgeState.MotionEnd,Now);
         if(Reason==ECutoff::Death||Reason==ECutoff::HardCC)DodgeState.LockEnd=FMath::Min(DodgeState.LockEnd,Now);
     }
+    else if (Reason == ECutoff::Interrupt && AmmoState.bReloading)
+    {
+        AmmoState.CancelReload();
+        return true;
+    }
     if (!Action || !Action->Cancel(Reason, Now, Valid)) return Lifecycle;
+    SkillMotionState.End = FMath::Min(SkillMotionState.End, Now);
     Pending.Reset();
     NextCombo = EAction::Attack1;
     return true;
@@ -249,7 +385,23 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         ClearPending();GraceEnd=0;Start(EAction::Monster,Now,I.AimYaw);return EAdmission::Accepted;
     }
     if(I.Command==ECommand::Monster)return EAdmission::Unsupported;
-    if(C.bDefenseEnabled && I.Command==ECommand::GuardRelease){DefenseState.ReleaseGuard();return EAdmission::Accepted;}
+    if(I.Command==ECommand::AimRelease)
+    {
+        if(!LoadoutState.Capabilities.bHasAimMode)return EAdmission::Unsupported;
+        bAiming=false;EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady,Now);return EAdmission::Accepted;
+    }
+    if(I.Command==ECommand::AimPress)
+    {
+        if(!LoadoutState.Capabilities.bHasAimMode)return EAdmission::Unsupported;
+        if(bDead||!bGrounded||!C.bPlaying||!C.bGrounded||C.bHardCC||C.bDead||DefenseState.Locked(Now)||DodgeState.Locked(Now)||FeintState.Locked(Now)||AmmoState.bReloading)return EAdmission::Locked;
+        if(!bAiming){bAiming=true;AimStartSeconds=Now;}
+        return EAdmission::Accepted;
+    }
+    if(C.bDefenseEnabled && I.Command==ECommand::GuardRelease)
+    {
+        if(!LoadoutState.Capabilities.bHasGuard)return EAdmission::Unsupported;
+        DefenseState.ReleaseGuard();return EAdmission::Accepted;
+    }
     if(C.bDefenseEnabled && I.Command==ECommand::Escape)
     {
         if(bDead||!C.bPlaying||C.bDead)return EAdmission::Locked;
@@ -259,37 +411,86 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
     }
     if(C.bDefenseEnabled && I.Command==ECommand::Guard)
     {
+        // U06.08 hard rule: professions without bHasGuard (e.g. CoXa) NEVER guard or parry.
+        if(!LoadoutState.Capabilities.bHasGuard)return EAdmission::Unsupported;
         const bool Valid=!bDead&&bGrounded&&C.bPlaying&&C.bGrounded&&!C.bHardCC&&!C.bDead&&!C.bFeint&&!C.bDodging
-            &&!FeintState.Locked(Now)&&!DodgeState.Locked(Now)&&!DefenseState.Locked(Now)&&(!Action||(Action->GetDefinition().Id<=EAction::E&&Action->Startup(Now)));
+            &&!FeintState.Locked(Now)&&!DodgeState.Locked(Now)&&!DefenseState.Locked(Now)&&(!Action||(Action->GetSkillDefinition().Policy.bCanCancelByGuardInStartup&&Action->Startup(Now)));
         if(!DefenseState.PressGuard(Now,I.AimYaw,Valid))return EAdmission::Locked;
         if(Action){Action->Cancel(ECutoff::Guard,Now);Action.Reset();}
         ClearPending();GraceEnd=0;NextCombo=EAction::Attack1;return EAdmission::Accepted;
     }
     if(FeintState.Locked(Now)||DefenseState.bGuard||DefenseState.Locked(Now))return EAdmission::Locked;
-    if(bDead||!bGrounded||!C.bPlaying||!C.bGrounded||C.bHardCC||C.bGuard||C.bDodging||C.bFeint||C.bDead) return EAdmission::Locked;
-    if(I.Command==ECommand::Dodge && C.bDodgeEnabled)return AdmitDodge(I);
+    if(bDead||!C.bPlaying||C.bHardCC||C.bGuard||C.bDodging||C.bFeint||C.bDead) return EAdmission::Locked;
+    if(I.Command==ECommand::Dodge && C.bDodgeEnabled)
+    {
+        if(!bGrounded||!C.bGrounded)return EAdmission::Locked;
+        return AdmitDodge(I);
+    }
     if(DodgeState.Locked(Now))return EAdmission::Locked;
-    if(IsFeintRequest(I.Command))
+    if(IsFeintRequest(I.Command,I.SkillSlot))
     {
         if(!FeintState.Ready(Now))return EAdmission::Cooldown;
         FeintState.ActionSequence=Action->Identity.Sequence;
         if(!Action->Cancel(ECutoff::Feint,Now))return EAdmission::Busy;
-        Action.Reset();ClearPending();GraceEnd=0;NextCombo=EAction::Attack1;
+        Action.Reset();SkillMotionState.End=FMath::Min(SkillMotionState.End,Now);ClearPending();GraceEnd=0;NextCombo=EAction::Attack1;
         FeintState.LastSuccess=Now;FeintState.LockEnd=Now+.20;++FeintState.Sequence;
         return EAdmission::Accepted;
     }
+    if(I.Command==ECommand::Reload)
+    {
+        if(!LoadoutState.Capabilities.bUsesAmmo)return EAdmission::Unsupported;
+        if(!bGrounded||!C.bGrounded)return EAdmission::Locked;
+        if(Action||AmmoState.bReloading)return EAdmission::Busy;
+        if(!AmmoState.CanStartReload())return EAdmission::Resource;
+        bAiming=false;EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady,Now);
+        AmmoState.StartReload(Now);return EAdmission::Accepted;
+    }
+    if(I.Command==ECommand::SkillSlot)
+    {
+        const auto SlotId=LoadoutState.GetSlot(I.SkillSlot);
+        const auto* RawDef=SlotId.IsValid()?SkillRegistry.FindByCode(SlotId.Code):nullptr;
+        if(!RawDef||!RawDef->IsValid())return EAdmission::Unsupported;
+        const auto Resolved=RawDef->ResolveForRuleSet(LoadoutState.RuleSet);
+        if(!Resolved.Policy.bAllowAirborne&&(!bGrounded||!C.bGrounded))return EAdmission::Locked;
+        if(AmmoState.bReloading)return EAdmission::Busy;
+        if(Action)
+        {
+            const bool CanCancelNormal=Action->GetSkillDefinition().bIsNormalAttack&&Resolved.Policy.bCanCancelNormalRecovery&&Now>=Action->Start+Action->GetSkillDefinition().LastActiveEnd();
+            if(!CanCancelNormal)return EAdmission::Busy;
+        }
+        if(Resolved.Policy.RequiredTag!=U06::ESkillTag::None&&!EffectContainer.HasTag(Resolved.Policy.RequiredTag,Now))
+            return EAdmission::Locked;
+        if(!CooldownBook.IsReady(Resolved,Now))return EAdmission::Cooldown;
+        if(Resource.Energy()<Resolved.EnergyCost||!AmmoState.CanSpend(Resolved.AmmoCost))return EAdmission::Resource;
+        Resource.SpendEnergy(Resolved.EnergyCost,Now);
+        AmmoState.Spend(Resolved.AmmoCost);
+        CooldownBook.Spend(Resolved,Now);
+        if(Resolved.Policy.bConsumeRequiredTag&&Resolved.Policy.RequiredTag!=U06::ESkillTag::None)
+            EffectContainer.ConsumeTag(Resolved.Policy.RequiredTag,Now);
+        ClearPending();GraceEnd=0;
+        StartSkill(Resolved,Now,I.AimYaw,I.AimPitch,I.SkillSlot,I.Direction);
+        return EAdmission::Accepted;
+    }
+    if(!bGrounded||!C.bGrounded)return EAdmission::Locked;
+    if(AmmoState.bReloading)return EAdmission::Busy;
     if(I.Command!=ECommand::Attack&&I.Command!=ECommand::Q&&I.Command!=ECommand::E) return EAdmission::Unsupported;
     if(I.Command==ECommand::Attack)
     {
+        if(LoadoutState.Capabilities.bUsesAmmo && AmmoState.Current==0)
+        {
+            if(Action)return EAdmission::Busy;
+            bAiming=false;EffectContainer.ConsumeTag(U06::ESkillTag::AimSteady,Now);
+            return AmmoState.StartReload(Now)?EAdmission::Accepted:EAdmission::Resource;
+        }
         if(Action)
         {
-            if(Action->GetDefinition().Id>EAction::Attack3) return EAdmission::Busy;
+            if(Action->IsCustomSkill()||Action->GetDefinition().Id>EAction::Attack3) return EAdmission::Busy;
             const bool Replaced=Pending.IsSet(); Pending=I;
             return Replaced?EAdmission::Replaced:EAdmission::Queued;
         }
         Start(NextCombo,Now,I.AimYaw);return EAdmission::Accepted;
     }
-    if(Action&&(Action->GetDefinition().Id>EAction::Attack3||Now<Action->Start+Action->GetDefinition().ActiveEnd)) return EAdmission::Busy;
+    if(Action&&(Action->IsCustomSkill()||Action->GetDefinition().Id>EAction::Attack3||Now<Action->Start+Action->GetDefinition().ActiveEnd)) return EAdmission::Busy;
     const EAction Id=I.Command==ECommand::Q?EAction::Q:EAction::E;
     const EAdmission Can=Resource.CanSpend(Definition(Id),Now);
     if(Can!=EAdmission::Accepted) return Can;
@@ -332,8 +533,23 @@ TArray<FAdmissionResult> FTimelineModel::SubmitBatch(TArray<FCombatIntent> Batch
             else {Watermark=I.Sequence;Group.Add(I);}
         }
         Group.Sort([this](const auto& A,const auto& B){
-            const auto Priority=[this](ECommand Command){return Command==ECommand::GuardRelease?-1:IsFeintRequest(Command)?int32(ECommand::Feint):int32(Command);};
-            const int32 AP=Priority(A.Command), BP=Priority(B.Command);
+            const auto Priority=[this](const FCombatIntent& X)->int32{
+                if(X.Command==ECommand::GuardRelease||X.Command==ECommand::AimRelease)return -1;
+                if(IsFeintRequest(X.Command,X.SkillSlot))return 3;
+                switch(X.Command){
+                case ECommand::Escape:return 0;
+                case ECommand::Dodge:return 1;
+                case ECommand::Guard:case ECommand::AimPress:return 2;
+                case ECommand::Feint:return 3;
+                case ECommand::Q:return 4;
+                case ECommand::E:return 5;
+                case ECommand::SkillSlot:return 6;
+                case ECommand::Reload:return 7;
+                case ECommand::Attack:return 8;
+                case ECommand::Jump:return 9;
+                default:return 10;}
+            };
+            const int32 AP=Priority(A), BP=Priority(B);
             return AP!=BP?AP<BP:A.Sequence<B.Sequence;});
         for(const auto& I:Group) Results.Add({I.Sequence,Admit(I,C),Action?Action->Identity.Sequence:0});
     }
@@ -342,7 +558,11 @@ TArray<FAdmissionResult> FTimelineModel::SubmitBatch(TArray<FCombatIntent> Batch
 EDefense FTimelineModel::DefendAtBarrier(FVector ToSource,FVector Direction,bool Blockable,bool Parryable)
 {
     check(bBarrierOpen);
-    const auto R=DefenseState.Defend(Now,ToSource,Direction,Blockable,Parryable);
+    if(!LoadoutState.Capabilities.bHasGuard)return EDefense::Hit;
+    const bool AllowParry=Parryable && LoadoutState.Capabilities.bHasParry;
+    const auto R=DefenseState.Defend(Now,ToSource,Direction,Blockable,AllowParry);
+    if(R==EDefense::Parry && LoadoutState.Capabilities.bHasParry && LoadoutState.Capabilities.ParryCounterWindowSeconds>0.)
+        EffectContainer.GrantTag(U06::ESkillTag::ParryCounterReady,LoadoutState.Capabilities.ParryCounterWindowSeconds,Now);
     if(DefenseState.Locked(Now))CancelAtBarrier(ECutoff::HardCC);
     return R;
 }

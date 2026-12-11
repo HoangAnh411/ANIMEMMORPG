@@ -81,7 +81,7 @@ void UU02CombatComponent::EndPlay(const EEndPlayReason::Type Reason)
     OnActiveInterval.Clear();BeforeActionMutation.Unbind();Super::EndPlay(Reason);
 }
 void UU02CombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
-{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(UU02CombatComponent,Snapshot);DOREPLIFETIME_CONDITION(UU02CombatComponent,OwnerAdmission,COND_OwnerOnly);}
+{Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(UU02CombatComponent,Snapshot);DOREPLIFETIME(UU02CombatComponent,RepLoadout);DOREPLIFETIME(UU02CombatComponent,RepResource);DOREPLIFETIME_CONDITION(UU02CombatComponent,OwnerAdmission,COND_OwnerOnly);}
 void UU02CombatComponent::SubmitAttackIntent(uint64 Sequence,double Local,double Yaw)
 {SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw);}
 void UU02CombatComponent::SubmitCombatIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double Local,double Yaw,FVector2D Direction)
@@ -91,15 +91,75 @@ void UU02CombatComponent::SubmitCombatIntent(AnimeMMORPG::U03::ECommand Command,
     if(Character()->HasAuthority())ReceiveIntent(Command,Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration,Direction);
     else {LastSentCommand=Sequence;LastSentLife=Snapshot.LifeGeneration;ServerCombat(uint8(Command),Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration,Direction);}
 }
+void UU02CombatComponent::SubmitSkillSlotIntent(uint8 Slot,uint64 Sequence,double Local,double Yaw,double Pitch,FVector2D Direction)
+{
+    if(!Character())return;
+    if(Character()->HasAuthority())ReceiveIntent(AnimeMMORPG::U03::ECommand::SkillSlot,Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration,Direction,Pitch,Slot);
+    else {LastSentCommand=Sequence;LastSentLife=Snapshot.LifeGeneration;ServerSkillCombat(uint8(AnimeMMORPG::U03::ECommand::SkillSlot),Slot,Sequence,Local,Yaw,Pitch,Snapshot.PawnId,Snapshot.LifeGeneration,Direction);}
+}
+void UU02CombatComponent::SubmitReloadIntent(uint64 Sequence,double Local,double Yaw)
+{
+    if(!Character())return;
+    if(Character()->HasAuthority())ReceiveIntent(AnimeMMORPG::U03::ECommand::Reload,Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration);
+    else {LastSentCommand=Sequence;LastSentLife=Snapshot.LifeGeneration;ServerSkillCombat(uint8(AnimeMMORPG::U03::ECommand::Reload),0xFF,Sequence,Local,Yaw,0.,Snapshot.PawnId,Snapshot.LifeGeneration,FVector2D::ZeroVector);}
+}
+void UU02CombatComponent::SubmitAimIntent(bool bPressed,uint64 Sequence,double Local,double Yaw)
+{
+    if(!Character())return;
+    const auto Cmd=bPressed?AnimeMMORPG::U03::ECommand::AimPress:AnimeMMORPG::U03::ECommand::AimRelease;
+    if(Character()->HasAuthority())ReceiveIntent(Cmd,Sequence,Local,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration);
+    else {LastSentCommand=Sequence;LastSentLife=Snapshot.LifeGeneration;ServerSkillCombat(uint8(Cmd),0xFF,Sequence,Local,Yaw,0.,Snapshot.PawnId,Snapshot.LifeGeneration,FVector2D::ZeroVector);}
+}
+bool UU02CombatComponent::RegisterSkillDefinition(const AnimeMMORPG::U06::FSkillDefinition& Def)
+{
+    if(!Model||!Character()||!Character()->HasAuthority()||!Def.IsValid())return false;
+    Model->Registry().Register(Def);return true;
+}
+void UU02CombatComponent::SetSafeZoneAuthority(bool bInSafeZone)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    Model->Loadout().bInSafeZone=bInSafeZone;
+}
+void UU02CombatComponent::SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    Model->Loadout().RuleSet=InRuleSet;
+    Publish(Model->Time(),true);
+}
+bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf,AnimeMMORPG::U06::ESpecTag NewSpec,const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots,double Now,FString& OutReason)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())
+    {OutReason=TEXT("Chỉ máy chủ mới có quyền đổi nghề/bộ kỹ năng.");return false;}
+    auto* W=GetWorld()->GetSubsystem<UU02CollisionWorld>();
+    if(W)W->DrainAt(Now);
+    const bool bClassChanged=Model->Loadout().Profession!=NewProf;
+    if(!Model->SwitchBuildClean(NewProf,NewSpec,NewSlots,Now,OutReason))return false;
+    QueuedIntents.Empty();QueuedAim.Empty();
+    if(Character()->Vital)Character()->Vital->ClearShieldsForBuildSwitch(Now);
+    if(W)W->RevokeAllForBuildSwitch(Model->GetLife().Pawn,Now);
+    if(bClassChanged&&W)
+    {
+        auto NextLife=Model->GetLife();++NextLife.Generation;
+        W->MarkDead(Model->GetLife());
+        Model->ResetLife(NextLife,Now);
+        if(Character()->Vital)Character()->Vital->ResetLabCombat(NextLife.Generation);
+        W->RebaseResetSubject(Character());
+    }
+    Snapshot.ActionSequence=0;Snapshot.Phase=uint8(EPhase::Idle);Snapshot.bLocked=false;
+    Publish(Now,true);
+    return true;
+}
 void UU02CombatComponent::ServerAttack_Implementation(uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life)
 {ReceiveIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw,Pawn,Life);}
 void UU02CombatComponent::ServerCombat_Implementation(uint8 Command,uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction)
 {ReceiveIntent(static_cast<AnimeMMORPG::U03::ECommand>(Command),Sequence,Local,Yaw,Pawn,Life,Direction);}
-void UU02CombatComponent::ReceiveIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction)
+void UU02CombatComponent::ServerSkillCombat_Implementation(uint8 Command,uint8 Slot,uint64 Sequence,double Local,double Yaw,double Pitch,FGuid Pawn,uint64 Life,FVector2D Direction)
+{ReceiveIntent(static_cast<AnimeMMORPG::U03::ECommand>(Command),Sequence,Local,Yaw,Pawn,Life,Direction,Pitch,Slot);}
+void UU02CombatComponent::ReceiveIntent(AnimeMMORPG::U03::ECommand Command,uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction,double Pitch,uint8 Slot)
 {
     if(!Model||!Character()||!Character()->HasAuthority())return;
     if(QueuedIntents.Num()>=64){++RejectedCount;return;}
-    QueuedIntents.Add({{Sequence,{Pawn,Life},Command,0,Yaw,Direction},Local,GetWorld()->GetTimeSeconds()});
+    QueuedIntents.Add({{Sequence,{Pawn,Life},Command,0,Yaw,Direction,Pitch,Slot},Local,GetWorld()->GetTimeSeconds()});
     if(Command==AnimeMMORPG::U03::ECommand::Dodge)R1DirectionTrace(Character(),TEXT("Received"),Sequence,Pawn,Life,Direction);
     if(U04B::Enabled(GetWorld()))
     {auto J=GetDiagnostics();J->SetNumberField(TEXT("command"),double(Sequence));J->SetNumberField(TEXT("commandType"),uint8(Command));J->SetNumberField(TEXT("localInput"),Local);J->SetNumberField(TEXT("receive"),GetWorld()->GetTimeSeconds());J->SetStringField(TEXT("receivedPosition"),Character()->GetActorLocation().ToString());if(U04B::InputDiagnosticEnabled(GetWorld())){J->SetNumberField(TEXT("intentX"),Direction.X);J->SetNumberField(TEXT("intentY"),Direction.Y);J->SetNumberField(TEXT("intentYaw"),Yaw);J->SetStringField(TEXT("receiveVelocity"),Character()->GetVelocity().ToString());}U04B::Event(GetWorld(),TEXT("Received"),J);}
@@ -182,7 +242,7 @@ void UU02CombatComponent::ProcessQueuedIntents(double Now)
             else
             {
                 AdmissionWatermark=I.Sequence;
-                if((Context.bMonster&&I.Command==ECommand::Monster)||I.Command==ECommand::Q||I.Command==ECommand::E||I.Command==ECommand::Attack||I.Command==ECommand::Dodge||I.Command==ECommand::Guard||I.Command==ECommand::GuardRelease||I.Command==ECommand::Escape)
+                if((Context.bMonster&&I.Command==ECommand::Monster)||I.Command==ECommand::Q||I.Command==ECommand::E||I.Command==ECommand::Attack||I.Command==ECommand::Dodge||I.Command==ECommand::Guard||I.Command==ECommand::GuardRelease||I.Command==ECommand::Escape||I.Command==ECommand::SkillSlot||I.Command==ECommand::Reload||I.Command==ECommand::AimPress||I.Command==ECommand::AimRelease)
                 {
                     int32 Group=ReceiveGroups.Find(Entry.Receive);
                     if(Group==INDEX_NONE){Group=ReceiveGroups.Add(Entry.Receive);Admissible.AddDefaulted();}
@@ -203,6 +263,15 @@ void UU02CombatComponent::ProcessQueuedIntents(double Now)
     const FVector U04AdmissionVelocity=C->GetVelocity(); // output-only observation before SubmitBatch
     FU03NoEvents ResolvedBarrier;TArray<FAdmissionResult> Results;
     for(auto& Group:Admissible)Results.Append(Model->SubmitBatch(MoveTemp(Group),Context,ResolvedBarrier));
+    if(C&&C->Vital)
+    {
+        for(const auto& E:Model->ConsumePendingCastSelfEffects())
+        {
+            if(E.Kind==AnimeMMORPG::U06::EEffectKind::Heal)C->Vital->ApplyHeal(FMath::RoundToInt(E.Magnitude),Now);
+            else if(E.Kind==AnimeMMORPG::U06::EEffectKind::Shield&&E.DurationSeconds>0.)
+                C->Vital->AddSkillShield(E.SourceKey?E.SourceKey:1001ull,FMath::RoundToInt(E.Magnitude),Now+E.DurationSeconds,Now);
+        }
+    }
     if((BeforeFeint!=Model->Feint().Sequence||BeforeDodge!=Model->Dodge().Sequence||(!Model->Current()&&Model->Defense().bGuard)) && Snapshot.ActionSequence)
     {Snapshot.Phase=uint8(EPhase::Cancelled);Snapshot.ServerSeconds=Now;GetWorld()->GetSubsystem<UU02CollisionWorld>()->ObserveCombat(this);}
     for(const auto& R:Results)
@@ -311,6 +380,20 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     const auto& Pending=Model->GetPendingDodge().IsSet()?Model->GetPendingDodge():Model->GetPending();OwnerAdmission.PendingCommand=Pending.IsSet()?Pending->Sequence:0;OwnerAdmission.PendingExpires=Pending.IsSet()?Pending->Receive+.15:0;
     Snapshot.TurnFromYaw=StartupTurn.FromYaw;Snapshot.TurnStartSeconds=StartupTurn.SegmentStart;
     Snapshot.LastCommand=LastCommand;Snapshot.Accepted=AcceptedCount;Snapshot.Rejected=RejectedCount;Snapshot.RejectReason=uint8(LastReject);
+    const auto& Load=Model->Loadout();
+    RepLoadout.Profession=uint8(Load.Profession);RepLoadout.Spec=uint8(Load.Spec);RepLoadout.RuleSet=uint8(Load.RuleSet);
+    RepLoadout.LoadoutRevision=Load.LoadoutRevision;RepLoadout.bHasGuard=Load.Capabilities.bHasGuard;RepLoadout.bHasParry=Load.Capabilities.bHasParry;
+    RepLoadout.bHasAimMode=Load.Capabilities.bHasAimMode;RepLoadout.bUsesAmmo=Load.Capabilities.bUsesAmmo;
+    RepLoadout.SlotCodes.SetNum(AnimeMMORPG::U06::FLoadoutState::SlotCount);
+    for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount;++I)RepLoadout.SlotCodes[I]=Load.Slots[I].Code;
+    const auto& Am=Model->Ammo();
+    RepResource.CurrentAmmo=Am.Current;RepResource.MaxAmmo=Am.Max;RepResource.bReloading=Am.bReloading;
+    RepResource.ReloadStart=Am.ReloadStart;RepResource.ReloadEnd=Am.ReloadEnd;
+    RepResource.bAiming=Model->IsAiming();
+    RepResource.bAimSteady=Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::AimSteady,Now);
+    RepResource.bParryCounterReady=Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::ParryCounterReady,Now);
+    RepResource.MoveSpeedMult=Model->Effects().GetMoveSpeedMultiplier(Now);
+    RepResource.CastMoveSpeedMult=Model->Current()?Model->Current()->GetSkillDefinition().Policy.CastMoveSpeedMultiplier:0.;
     ++Snapshot.Revision;ApplyMotorSnapshot();
     if(Force||Before.Phase!=Snapshot.Phase||Before.ActionSequence!=Snapshot.ActionSequence||Before.AimYawDegrees!=Snapshot.AimYawDegrees||Before.Energy!=Snapshot.Energy)Character()->ForceNetUpdate();
     if(Before.ActionSequence!=Snapshot.ActionSequence&&Snapshot.ActionSequence)Trace(TEXT("ActionStarted"),Snapshot.StartSeconds);
@@ -325,6 +408,7 @@ void UU02CombatComponent::ApplyMotorSnapshot()
         const double Yaw=Snapshot.bGuard?Snapshot.GuardYaw:DodgeLock?Snapshot.DodgeDirection.Rotation().Yaw:Turn.Sample(Now);
         C->GetU01Movement()->ApplyFeintAuthority(Snapshot.FeintSequence&&Now<Snapshot.FeintLockEnd);
         C->GetU01Movement()->ApplyDefenseAuthority(Snapshot.bGuard,Snapshot.SlowFraction);
+        C->GetU01Movement()->ApplyU06MovementAuthority(RepResource.MoveSpeedMult,RepResource.bReloading,RepResource.bAiming,RepResource.CastMoveSpeedMult);
         C->GetU01Movement()->ApplyCombatAuthority(Snapshot.bLocked,Snapshot.bYawLocked||Snapshot.bGuard,Yaw);
         if(Snapshot.bLocked)C->SetActorRotation(FRotator(0,Yaw,0));
     }

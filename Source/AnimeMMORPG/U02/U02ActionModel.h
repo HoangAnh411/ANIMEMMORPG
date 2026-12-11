@@ -36,7 +36,9 @@ struct FHitId
 {
     FActionId Action;
     FLifeId Target;
-    bool operator==(const FHitId& Other) const { return Action == Other.Action && Target == Other.Target; }
+    uint16 HitIndex = 0;
+    uint32 EntityId = 0;
+    bool operator==(const FHitId& Other) const { return Action == Other.Action && Target == Other.Target && HitIndex == Other.HitIndex && EntityId == Other.EntityId; }
 };
 inline uint32 GetTypeHash(const FActionId& Id)
 {return HashCombine(HashCombine(GetTypeHash(Id.Source.Pawn),::GetTypeHash(Id.Source.Generation)),::GetTypeHash(Id.Sequence));}
@@ -108,6 +110,8 @@ struct FHitCandidate
     uint8 DefinitionId = 0; uint32 DefinitionVersion = 1; int32 RawDamage = 60;
     FVector ToSource=FVector::ForwardVector, AttackDirection=FVector::ForwardVector;
     bool bBlockable=true,bParryable=true,bInterrupt=false;
+    uint32 SkillCode = 0;
+    uint32 EntityId = 0;
 };
 bool CandidateLess(const FHitCandidate& A, const FHitCandidate& B);
 

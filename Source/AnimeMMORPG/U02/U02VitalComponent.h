@@ -29,6 +29,11 @@ public:
     bool IsAlive(AnimeMMORPG::U02::FLifeId Life) const;
     double GetAttackFactor() const {return State.AttackFactor;}
     AnimeMMORPG::U02::FDamageResult ApplyResolved(const AnimeMMORPG::U02::FHitCandidate& Hit,double Attack,double Roll,double BlockFactor=1);
+    AnimeMMORPG::U02::FDamageResult ApplyResolvedModified(const AnimeMMORPG::U02::FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus);
+    AnimeMMORPG::U02::FDamageResult ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus=0);
+    int32 ApplyHeal(int32 Amount,double Now);
+    bool AddSkillShield(uint64 Source,int32 Capacity,double Deadline,double Now);
+    void ClearShieldsForBuildSwitch(double Now);
     bool ResetLabCombat(uint64 Generation);
     bool AddFixtureShield(uint64 Source,int32 Capacity,double Deadline,double Now);
     void Refresh(double GameplayNow);

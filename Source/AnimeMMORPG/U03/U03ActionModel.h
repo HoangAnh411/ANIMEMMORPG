@@ -2,12 +2,15 @@
 #include "CoreMinimal.h"
 #include "U02/U02ActionModel.h"
 #include "U03DefenseModel.h"
+#include "U06/U06SkillTypes.h"
+#include "U06/U06SkillDataAsset.h"
+#include "U06/U06EffectsModel.h"
 
 // Authority model: no UObject, input, clock or world ownership.
 namespace AnimeMMORPG::U03
 {
 enum class EAction : uint8 { Attack1, Attack2, Attack3, Q, E, Monster };
-enum class ECommand : uint8 { Escape, Dodge, Guard, Feint, Q, E, Attack, Jump, Target, GuardRelease, Monster };
+enum class ECommand : uint8 { Escape, Dodge, Guard, Feint, Q, E, Attack, Jump, Target, GuardRelease, Monster, SkillSlot, Reload, AimPress, AimRelease };
 enum class EAdmission : uint8 { Accepted, Queued, Replaced, Stale, Invalid, Locked, Busy, Resource, Cooldown, Unsupported };
 enum class ECutoff : uint8 { Dodge, Guard, Interrupt, Death, LostGround, HardCC, Feint, Return };
 struct FActionDefinition
@@ -22,21 +25,28 @@ class FActionInstance
 {
 public:
     FActionInstance(EAction Id, U02::FActionId Identity, double Start, double Yaw);
+    FActionInstance(const U06::FSkillDefinition& InSkill, U02::FActionId Identity, double Start, double Yaw, double InAimPitch = 0., uint8 InSkillSlot = 0xFF);
     const FActionDefinition& GetDefinition() const { return Rules; }
-    U02::FActionId Identity; double Start, Yaw, Cutoff = TNumericLimits<double>::Max();
-    double End() const { return Start + Rules.Duration; }
-    bool Startup(double T) const { return T >= Start && T < Start + Rules.ActiveStart && T < Cutoff; }
+    const U06::FSkillDefinition& GetSkillDefinition() const { return SkillRules; }
+    bool IsCustomSkill() const { return bCustomSkill; }
+    U02::FActionId Identity; double Start, Yaw, AimPitch = 0., Cutoff = TNumericLimits<double>::Max();
+    uint8 SkillSlot = 0xFF;
+    double End() const { return Start + SkillRules.Duration; }
+    bool Startup(double T) const { return T >= Start && T < Start + SkillRules.FirstActiveStart() && T < Cutoff; }
     bool Cancel(ECutoff Reason, double T, bool bReplacementValid = true);
 private:
     const FActionDefinition Rules; // captured value; never references a mutable registry
+    const U06::FSkillDefinition SkillRules;
+    const bool bCustomSkill = false;
 };
 struct FCombatIntent
 {
     uint64 Sequence = 0; U02::FLifeId Life; ECommand Command = ECommand::Attack;
     double Receive = 0, AimYaw = 0; FVector2D Direction = FVector2D::ZeroVector;
+    double AimPitch = 0.; uint8 SkillSlot = 0xFF;
 };
 struct FAdmissionResult { uint64 Sequence; EAdmission Result; uint64 ActionSequence; };
-struct FActiveInterval { U02::FActionId Identity; EAction DefinitionId; int32 RawDamage; double Begin, End; double Yaw; bool bEndExclusive = true; bool bBlockable=true, bParryable=true, bInterrupt=false; uint32 DefinitionVersion=1; };
+struct FActiveInterval { U02::FActionId Identity; EAction DefinitionId; int32 RawDamage; double Begin, End; double Yaw; bool bEndExclusive = true; bool bBlockable=true, bParryable=true, bInterrupt=false; uint32 DefinitionVersion=1; uint16 HitIndex=0; uint32 SkillCode=0; };
 struct FAdmissionContext { bool bPlaying=true, bGrounded=true, bHardCC=false, bGuard=false, bDodging=false, bFeint=false, bDead=false, bDodgeEnabled=false, bDefenseEnabled=false, bMonster=false; };
 struct FDodgeState
 {
@@ -63,6 +73,9 @@ public:
     EAdmission CanSpend(const FActionDefinition& D, double T) const;
     double ReadyAt(EAction Id) const { return Ready[static_cast<uint8>(Id)]; }
     bool Spend(const FActionDefinition& D, double T);
+    bool SpendEnergy(double Cost, double T);
+    bool RestoreEnergy(double Amount, double T);
+    void ResetAt(double T) { Value = 100.; Last = T; RegenStart = T; for (double& R : Ready) R = 0.; }
 private:
     double Value=100, Last=0, RegenStart=0; double Ready[6] = {};
 };
@@ -113,15 +126,44 @@ public:
     const TOptional<FCombatIntent>& GetPendingDodge() const { return PendingDodge; }
     const FActionInstance* Current() const { return Action.Get(); }
     const FFeintState& Feint() const { return FeintState; }
-    bool IsFeintRequest(ECommand Command) const { return Command==ECommand::Q && Action && Action->GetDefinition().Id==EAction::Q && Action->Startup(Now); }
+    bool IsFeintRequest(ECommand Command, uint8 Slot = 0xFF) const
+    {
+        if (Command == ECommand::Q && Action && !Action->IsCustomSkill() && Action->GetDefinition().Id == EAction::Q && Action->Startup(Now)) return true;
+        if (Command == ECommand::SkillSlot && Action && Action->IsCustomSkill() && Action->SkillSlot == Slot && Action->GetSkillDefinition().Policy.bCanFeint && Action->Startup(Now)) return true;
+        return false;
+    }
     const FResourceModel& Resources() const { return Resource; }
     const FDefenseState& Defense() const { return DefenseState; }
     EDefense DefendAtBarrier(FVector ToSource,FVector AttackDirection,bool Blockable,bool Parryable);
     bool HardAtBarrier(EHardCC Kind,double Duration);
     bool SlowAtBarrier(double Fraction,double Duration);
-    void DropGuardCurrent() { DefenseState.DropGuard();ClearPending(); }
+    void DropGuardCurrent() { DefenseState.DropGuard();bAiming=false;ClearPending(); }
+
+    // U06.01 data-driven authority accessors & mutators
+    struct FSkillMotionState
+    {
+        uint64 Sequence = 0;
+        double Start = 0., End = 0., SpeedCmPerSec = 0.;
+        FVector Direction = FVector::ZeroVector;
+        bool bStopOnPawnContact = true;
+        bool Moving(double T) const { return Sequence != 0 && T >= Start && T < End; }
+    };
+    U06::FSkillRegistry& Registry() { return SkillRegistry; }
+    const U06::FSkillRegistry& Registry() const { return SkillRegistry; }
+    U06::FLoadoutState& Loadout() { return LoadoutState; }
+    const U06::FLoadoutState& Loadout() const { return LoadoutState; }
+    U06::FAmmoState& Ammo() { return AmmoState; }
+    const U06::FAmmoState& Ammo() const { return AmmoState; }
+    const U06::FCooldownBook& SkillCooldowns() const { return CooldownBook; }
+    U06::FEffectContainer& Effects() { return EffectContainer; }
+    const U06::FEffectContainer& Effects() const { return EffectContainer; }
+    const FSkillMotionState& SkillMotion() const { return SkillMotionState; }
+    bool IsAiming() const { return bAiming; }
+    bool SwitchBuildClean(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, double T, FString& OutReason);
+    TArray<U06::FEffectSpec> ConsumePendingCastSelfEffects() { auto Copy = MoveTemp(PendingCastSelfEffects); PendingCastSelfEffects.Empty(); return Copy; }
 private:
     void Start(EAction Id, double T, double Yaw);
+    void StartSkill(const U06::FSkillDefinition& Resolved, double T, double Yaw, double Pitch, uint8 Slot, FVector2D MoveDir);
     EAdmission Admit(const FCombatIntent& I, const FAdmissionContext& C);
     U02::FLifeId Life; uint64 Watermark=0, Next=0; double Now=0, GraceEnd=0;
     EAction NextCombo=EAction::Attack1;
@@ -131,6 +173,15 @@ private:
     FDefenseState DefenseState;
     FDodgeState DodgeState;
     TOptional<FCombatIntent> PendingDodge;
+    U06::FSkillRegistry SkillRegistry;
+    U06::FLoadoutState LoadoutState;
+    U06::FAmmoState AmmoState;
+    U06::FCooldownBook CooldownBook;
+    U06::FEffectContainer EffectContainer;
+    FSkillMotionState SkillMotionState;
+    bool bAiming = false;
+    double AimStartSeconds = 0.;
+    TArray<U06::FEffectSpec> PendingCastSelfEffects;
     EAdmission AdmitDodge(const FCombatIntent& I);
     bool bDead = false, bGrounded = true, bResolvingEvent = false, bAdvancing = false, bBarrierOpen = false;
     void DeliverBefore(double Stop, ITimelineResolver& Collector);

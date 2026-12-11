@@ -25,8 +25,12 @@ bool UU02VitalComponent::IsAlive(FLifeId Life) const
 {return GetOwner()->HasAuthority()&&!GetOwner()->IsActorBeingDestroyed()&&GetLife()==Life&&State.Generation==Life.Generation&&!State.bDead&&State.HP>0;}
 FDamageResult UU02VitalComponent::ApplyResolved(const FHitCandidate& Hit,double Attack,double Roll,double BlockFactor)
 {
+    return ApplyResolvedModified(Hit,Attack,Roll,BlockFactor,.05,0.);
+}
+FDamageResult UU02VitalComponent::ApplyResolvedModified(const FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus)
+{
     if(!IsAlive(Hit.Id.Target))return {};
-    auto R=State.Apply(Hit.RawDamage,Attack,Roll,Hit.TimestampSeconds,BlockFactor);
+    auto R=State.ApplyWithModifiers(Hit.RawDamage,Attack,Roll,Hit.TimestampSeconds,BlockFactor,CritChance,DefenseBonus);
     if(!R.bApplied)return R;
     Publish(Hit.TimestampSeconds);
     if(R.bDied)
@@ -38,6 +42,40 @@ FDamageResult UU02VitalComponent::ApplyResolved(const FHitCandidate& Hit,double 
     }
     if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
     Publish(Hit.TimestampSeconds);return R;
+}
+FDamageResult UU02VitalComponent::ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus)
+{
+    const auto Life=GetLife();
+    if(!IsAlive(Life))return {};
+    auto R=State.ApplyDoT(Raw,Attack,Now,DefenseBonus);
+    if(!R.bApplied)return R;
+    Publish(Now);
+    if(R.bDied)
+    {
+        GetWorld()->GetSubsystem<UU02CollisionWorld>()->MarkDead(Life);
+        if(auto* C=Cast<AU01Character>(GetOwner()))C->Combat->HandleDefeat(Now);
+        if(auto* E=AU03Encounter::ForSubject(GetOwner()))E->ConfirmDefeat(GetOwner(),Now);
+    }
+    if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
+    Publish(Now);return R;
+}
+int32 UU02VitalComponent::ApplyHeal(int32 Amount,double Now)
+{
+    if(!GetOwner()->HasAuthority()||State.bDead)return 0;
+    const int32 Healed=State.Heal(Amount,Now);
+    if(Healed>0)Publish(Now);
+    return Healed;
+}
+bool UU02VitalComponent::AddSkillShield(uint64 Source,int32 Capacity,double Deadline,double Now)
+{
+    if(!GetOwner()->HasAuthority()||!State.AddShield(Source,Capacity,Deadline,Now))return false;
+    Publish(Now);return true;
+}
+void UU02VitalComponent::ClearShieldsForBuildSwitch(double Now)
+{
+    if(!GetOwner()->HasAuthority())return;
+    State.ClearAllShields();
+    Publish(Now);
 }
 void UU02VitalComponent::Publish(double Now)
 {

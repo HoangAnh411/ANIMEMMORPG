@@ -19,10 +19,14 @@ struct FVitalModel
     TArray<FShield> Shields;
     bool bDead=false;
     bool AddShield(uint64 Source,int32 Capacity,double Deadline,double Now);
+    void ClearAllShields() { Shields.Empty(); }
+    int32 Heal(int32 Amount,double Now);
     int32 ShieldAt(double Now) const;
     void Expire(double Now);
     bool Reset(uint64 NewGeneration,int32 NewMaxHP);
     static int32 Calculate(double Raw,double Attack,double Defense,bool Crit,double BlockFactor=1);
     FDamageResult Apply(double Raw,double Attack,double Roll,double Now,double BlockFactor=1);
+    FDamageResult ApplyWithModifiers(double Raw,double Attack,double Roll,double Now,double BlockFactor,double CritChance,double DefenseBonus);
+    FDamageResult ApplyDoT(double Raw,double Attack,double Now,double DefenseBonus=0);
 };
 }

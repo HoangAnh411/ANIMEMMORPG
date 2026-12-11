@@ -40,30 +40,34 @@ bool UU01CharacterMovement::StepUp(const FVector& Gravity,const FVector& Delta,c
     {NativeDodgePath=BeforePath;if(!NativeDodgePath.Last().Equals(After,1.e-7))NativeDodgePath.Add(After);}
     return Result;
 }
-void UU01CharacterMovement::WalkDodge(float Seconds,FVector Direction)
+void UU01CharacterMovement::WalkDodge(float Seconds,FVector Direction,double SpeedCmPerSec)
 {
-    if(Seconds<=0||!UpdatedComponent||!IsMovingOnGround())return;
+    if(Seconds<=0||!UpdatedComponent||!IsMovingOnGround()||SpeedCmPerSec<=0.)return;
     FindFloor(UpdatedComponent->GetComponentLocation(),CurrentFloor,false);
     if(!CurrentFloor.IsWalkableFloor()){bDodgeLostGround=true;return;}
     const FVector Feet=UpdatedComponent->GetComponentLocation()-FVector(0,0,CharacterOwner->GetCapsuleComponent()->GetScaledCapsuleHalfHeight());
-    const FVector Next=Feet+Direction*(1200.*Seconds);
+    const FVector Next=Feet+Direction*(SpeedCmPerSec*Seconds);
     FHitResult Support;FCollisionQueryParams Params(SCENE_QUERY_STAT(U03DodgeFloor),false,CharacterOwner);
     for(auto* Ignored:UpdatedPrimitive->GetMoveIgnoreActors())if(Ignored)Params.AddIgnoredActor(Ignored);
     const bool Floor=GetWorld()->LineTraceSingleByChannel(Support,Next+FVector(0,0,MaxStepHeight+MAX_FLOOR_DIST),Next-FVector(0,0,MaxStepHeight+MAX_FLOOR_DIST),UpdatedComponent->GetCollisionObjectType(),Params);
     if(!Floor||!IsWalkable(Support)){bDodgeBlocked=true;return;}
-    Velocity=Direction*1200.;FStepDownResult Down;MoveAlongFloor(Velocity,Seconds,&Down);
+    Velocity=Direction*SpeedCmPerSec;FStepDownResult Down;MoveAlongFloor(Velocity,Seconds,&Down);
     if(Down.bComputedFloor)CurrentFloor=Down.FloorResult;else FindFloor(UpdatedComponent->GetComponentLocation(),CurrentFloor,false);
     if(!CurrentFloor.IsWalkableFloor()){bDodgeLostGround=true;return;}
     AdjustFloorHeight();
 }
 void UU01CharacterMovement::PlanDodge(double Begin,double End,FVector Direction,uint64 Life,uint64 Sequence,const TArray<AActor*>& BatchPawns)
 {
+    PlanAuthorityMotion(Begin,End,Direction,1200.,Life,Sequence,BatchPawns);
+}
+void UU01CharacterMovement::PlanAuthorityMotion(double Begin,double End,FVector Direction,double SpeedCmPerSec,uint64 Life,uint64 Sequence,const TArray<AActor*>& BatchPawns)
+{
     bool SameBatch=PlanBatch.Num()==BatchPawns.Num();for(auto* Pawn:BatchPawns)SameBatch&=PlanBatch.Contains(Pawn);
     if(bDodgePlan&&SameBatch&&Life==PlanLife&&Sequence==PlanSequence&&Begin<PlanEnd&&End>Begin
         &&UpdatedComponent->GetComponentLocation().Equals(DodgePositionAt(Begin),1.e-6)
         &&PlanFloor.HitResult.Component.IsValid()&&PlanFloor.HitResult.Component->IsQueryCollisionEnabled())return;
     bDodgePlan=false;bDodgeLostGround=false;bDodgeBlocked=false;DodgePath.Reset();
-    if(!CharacterOwner||!CharacterOwner->HasAuthority()||End<=Begin||!UpdatedComponent)return;
+    if(!CharacterOwner||!CharacterOwner->HasAuthority()||End<=Begin||!UpdatedComponent||SpeedCmPerSec<=0.)return;
     PlanBegin=PlanCommitted=Begin;PlanEnd=End;PlanClip=TNumericLimits<double>::Max();PlanDirection=Direction;PlanLife=Life;PlanSequence=Sequence;PlanOrigin=UpdatedComponent->GetComponentLocation();
     PlanBatch.Reset();for(auto* Pawn:BatchPawns)PlanBatch.Add(Pawn);
     const auto Floor=CurrentFloor;const FVector OldVelocity=Velocity;const bool Teleported=bJustTeleported;
@@ -72,15 +76,13 @@ void UU01CharacterMovement::PlanDodge(double Begin,double End,FVector Direction,
     NativeDodgePath.Reset();NativeDodgePath.Add(PlanOrigin);
     {
         TGuardValue<bool> Preview(bPreviewDodge,true);FScopedMovementUpdate Deferred(UpdatedComponent,EScopedUpdate::DeferredUpdates);
-        WalkDodge(float(End-Begin),Direction);TrimNativeDodgePath(UpdatedComponent->GetComponentLocation());
+        WalkDodge(float(End-Begin),Direction,SpeedCmPerSec);TrimNativeDodgePath(UpdatedComponent->GetComponentLocation());
         PlanDestination=UpdatedComponent->GetComponentLocation();PlanFloor=CurrentFloor;Deferred.RevertMove();
     }
     UpdatedPrimitive->ClearMoveIgnoreActors();for(auto* Actor:Ignored)if(Actor)UpdatedPrimitive->IgnoreActorWhenMoving(Actor,true);
     CurrentFloor=Floor;Velocity=OldVelocity;bJustTeleported=Teleported;
     double Length=0;for(int32 I=1;I<NativeDodgePath.Num();++I)Length+=(NativeDodgePath[I]-NativeDodgePath[I-1]).Size();
-    // A blocked flat path consumes distance/1200 seconds then holds. Ramp and
-    // vertical StepUp legs share the native horizontal quantum's time budget.
-    const double Speed=FMath::Max(1200.,Length/(End-Begin));double At=Begin;
+    const double Speed=FMath::Max(SpeedCmPerSec,Length/(End-Begin));double At=Begin;
     DodgePath.Add({Begin,PlanOrigin});
     for(int32 I=1;I<NativeDodgePath.Num();++I){At=FMath::Min(End,At+(NativeDodgePath[I]-NativeDodgePath[I-1]).Size()/Speed);DodgePath.Add({At,NativeDodgePath[I]});}
     if(At<End)DodgePath.Add({End,PlanDestination});else DodgePath.Last().At=End;
@@ -106,16 +108,19 @@ bool UU01CharacterMovement::ClipDodgePath(double At)
 {if(!bDodgePlan||At>=PlanClip)return false;PlanClip=At;return true;}
 void UU01CharacterMovement::CommitDodge(double At)
 {
-    if(!bDodgePlan||At<PlanCommitted||At>PlanEnd||!CharacterOwner||!CharacterOwner->HasAuthority())return;
+    if(!CharacterOwner)return;
     const auto& Snapshot=CastChecked<AU01Character>(CharacterOwner)->Combat->GetCombatSnapshot();
-    if(Snapshot.LifeGeneration!=PlanLife||Snapshot.DodgeSequence!=PlanSequence)return;
-    // Apply the retained capsule-swept path, already constrained by batch pawn
-    // CCD. Never run a second walking/StepUp/slide solve at this timestamp.
+    CommitAuthorityMotion(At,Snapshot.LifeGeneration,Snapshot.DodgeSequence,At==Snapshot.DodgeMotionEnd);
+}
+void UU01CharacterMovement::CommitAuthorityMotion(double At,uint64 ExpectedLife,uint64 ExpectedSequence,bool bEndEvent)
+{
+    if(!bDodgePlan||At<PlanCommitted||At>PlanEnd||!CharacterOwner||!CharacterOwner->HasAuthority())return;
+    if(ExpectedLife!=PlanLife||ExpectedSequence!=PlanSequence)return;
     for(const auto& Knot:DodgePath)if(Knot.At>PlanCommitted&&Knot.At<At)
         MoveUpdatedComponent(DodgePositionAt(Knot.At)-UpdatedComponent->GetComponentLocation(),UpdatedComponent->GetComponentQuat(),false,nullptr,ETeleportType::None);
     MoveUpdatedComponent(DodgePositionAt(At)-UpdatedComponent->GetComponentLocation(),UpdatedComponent->GetComponentQuat(),false,nullptr,ETeleportType::None);
     if(At==PlanEnd&&PlanClip>=PlanEnd)CurrentFloor=PlanFloor;
     if(bDodgeLostGround)SetMovementMode(MOVE_Falling);
     Velocity.X=Velocity.Y=0;PlanCommitted=At;
-    U04B::DodgeCommit(CastChecked<AU01Character>(CharacterOwner),At,At==Snapshot.DodgeMotionEnd);
+    U04B::DodgeCommit(CastChecked<AU01Character>(CharacterOwner),At,bEndEvent);
 }

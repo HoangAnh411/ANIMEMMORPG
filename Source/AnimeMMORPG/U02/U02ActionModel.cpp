@@ -23,7 +23,9 @@ bool HitLess(const FHitId& A, const FHitId& B)
 {
     if (!(A.Action.Source == B.Action.Source)) return LifeLess(A.Action.Source,B.Action.Source);
     if (A.Action.Sequence != B.Action.Sequence) return A.Action.Sequence < B.Action.Sequence;
-    return LifeLess(A.Target,B.Target);
+    if (!(A.Target == B.Target)) return LifeLess(A.Target,B.Target);
+    if (A.HitIndex != B.HitIndex) return A.HitIndex < B.HitIndex;
+    return A.EntityId < B.EntityId;
 }
 bool CandidateLess(const FHitCandidate& A, const FHitCandidate& B)
 {
@@ -167,8 +169,14 @@ bool FResolveLedger::CanResolveHit(const FHitCandidate& C) const
 {
     if (!FMath::IsFinite(C.TimestampSeconds) || C.HurtboxId == 0 || !C.bGeometryValid || !C.bUnobstructed
         || C.Id.Action.Source.Pawn == C.Id.Target.Pawn || !IsAlive(C.Id.Action.Source) || !IsAlive(C.Id.Target)) return false;
-    const FWindow* Window = Windows.FindByPredicate([&](const FWindow& W) { return W.Action == C.Id.Action; });
-    if (!Window || C.TimestampSeconds < Window->Begin || C.TimestampSeconds >= Window->End || Resolved.Contains(C.Id)) return false;
+    if (Resolved.Contains(C.Id)) return false;
+    // Independent world entities (Projectile/Trap/Zone, EntityId > 0) own their lifetime/expiry in FCombatEntityWorld
+    // and remain valid after cast recovery while SourceLife is alive. Direct melee/AoE requires an active window.
+    if (C.Id.EntityId == 0)
+    {
+        const FWindow* Window = Windows.FindByPredicate([&](const FWindow& W) { return W.Action == C.Id.Action; });
+        if (!Window || C.TimestampSeconds < Window->Begin || C.TimestampSeconds >= Window->End) return false;
+    }
     return true;
 }
 bool FResolveLedger::ResolveHit(const FHitCandidate& C)
