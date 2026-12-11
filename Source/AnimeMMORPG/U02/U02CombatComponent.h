@@ -103,6 +103,7 @@ struct FU06RepLoadout
     UPROPERTY() bool bHasAimMode = false;
     UPROPERTY() bool bUsesAmmo = false;
     UPROPERTY() TArray<uint32> SlotCodes;
+    UPROPERTY() FString LastNotice;
 };
 
 USTRUCT()
@@ -119,6 +120,11 @@ struct FU06RepResourceState
     UPROPERTY() bool bParryCounterReady = false;
     UPROPERTY() double MoveSpeedMult = 1.;
     UPROPERTY() double CastMoveSpeedMult = 0.;
+    UPROPERTY() uint32 ActiveSkillCode = 0;
+    UPROPERTY() uint8 ActiveDeliveryKind = 0;
+    UPROPERTY() bool bActiveUnblockable = false;
+    UPROPERTY() double SkillMotionEnd = 0.;
+    UPROPERTY() TArray<double> SlotReadyAt;
 };
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FU02ActiveIntervalDelegate, const AnimeMMORPG::U02::FActionId&, const AnimeMMORPG::U02::FActiveSlice&);
@@ -147,6 +153,7 @@ public:
     void SetSafeZoneAuthority(bool bInSafeZone);
     void SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet);
     bool ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots, double Now, FString& OutReason);
+    void RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes);
     const FU06RepLoadout& GetU06Loadout() const { return RepLoadout; }
     const FU06RepResourceState& GetU06ResourceState() const { return RepResource; }
     void Landed();
@@ -177,6 +184,7 @@ private:
     friend class AU03Encounter;
     friend struct FU03C2Access;
     friend struct FU06A1Access;
+    friend struct FU06BAccess;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
     UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
     UPROPERTY(Replicated) FU06RepResourceState RepResource;
@@ -189,6 +197,7 @@ private:
     UPROPERTY(Replicated) FU03OwnerAdmission OwnerAdmission;
     UFUNCTION(Server,Reliable) void ServerCombat(uint8 Command,uint64 Sequence,double LocalSeconds,double Yaw,FGuid Pawn,uint64 Life,FVector2D Direction);
     UFUNCTION(Server,Reliable) void ServerSkillCombat(uint8 Command,uint8 Slot,uint64 Sequence,double LocalSeconds,double Yaw,double Pitch,FGuid Pawn,uint64 Life,FVector2D Direction);
+    UFUNCTION(Server,Reliable) void ServerRequestBuildSwitch(uint8 NewProf,uint8 NewSpec,const TArray<uint32>& SlotCodes);
     struct FQueuedIntent { AnimeMMORPG::U03::FCombatIntent Intent; double LocalSeconds=0,Receive=0; };
     TArray<FQueuedIntent> QueuedIntents;
     struct FQueuedAim {double Yaw;FGuid Pawn;uint64 Life,Action;uint64 Guard=0;};

@@ -127,7 +127,8 @@ void UU01CharacterMovement::PerformMovement(float DeltaSeconds)
     }
     const auto* Combat=Cast<AU01Character>(CharacterOwner)?CastChecked<AU01Character>(CharacterOwner)->Combat.Get():nullptr;
     const bool WorldOwnsDodge=CharacterOwner&&CharacterOwner->HasAuthority()&&HasDodgePlan()&&IsMovingOnGround()&&Combat
-        &&Combat->GetCombatSnapshot().ServerSeconds<Combat->GetCombatSnapshot().DodgeMotionEnd;
+        &&(Combat->GetCombatSnapshot().ServerSeconds<Combat->GetCombatSnapshot().DodgeMotionEnd
+            || Combat->GetCombatSnapshot().ServerSeconds<Combat->GetU06ResourceState().SkillMotionEnd);
     // During a retained walking path, another CMC solve would move the actor
     // away from the resolver's trajectory. Falling still uses native gravity.
     if(!WorldOwnsDodge)Super::PerformMovement(DeltaSeconds);

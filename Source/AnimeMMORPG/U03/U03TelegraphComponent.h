@@ -17,6 +17,8 @@ class ANIMEMMORPG_API UU03TelegraphComponent : public UPrimitiveComponent
 public:
     UU03TelegraphComponent();
     static TArray<FU03TelegraphSegment> SwordSegments(FVector Feet,double Yaw,float Width);
+    static TArray<FU03TelegraphSegment> BoxSegments(FVector Feet,double Yaw,FVector CenterFromFeetCm,FVector HalfExtentsCm,float Width,bool bDoubleFrame=false);
+    static TArray<FU03TelegraphSegment> ConeSegments(FVector Feet,double Yaw,double RadiusCm,double HalfAngleDeg,double HeightCm,float Width,bool bDoubleFrame=false);
     void SetSegments(TArray<FU03TelegraphSegment> In);
     const TArray<FU03TelegraphSegment>& GetSegments() const {return Segments;}
     virtual FPrimitiveSceneProxy* CreateSceneProxy() override;

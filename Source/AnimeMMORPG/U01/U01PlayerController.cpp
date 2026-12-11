@@ -6,6 +6,8 @@
 #include "U01PhysicalInput.h"
 #include "U01DodgeInput.h"
 #include "U02/U02CombatComponent.h"
+#include "U02/U02VitalComponent.h"
+#include "U06/U06KiemVuCatalog.h"
 #include "U01AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "U01Menu.h"
@@ -207,6 +209,7 @@ void AU01PlayerController::ReconcilePhysicalReleases()
     // high bit, never the flushed PlayerInput state. Returning focus alone is not a release.
     TSet<FKey> Keys=ObservedKeys;
     for(FKey Binding:GetPreferences().Keys)for(FKey Key:AnimeMMORPG::U01::PhysicalKeys(Binding))Keys.Add(Key);
+    for(FKey Binding:ExtendedPrefs.Keys)for(FKey Key:AnimeMMORPG::U01::PhysicalKeys(Binding))Keys.Add(Key);
     Keys.Add(EKeys::Escape);
     Keys.Add(EKeys::LeftMouseButton);
     for (FKey Key:Keys)
@@ -270,7 +273,29 @@ bool AU01PlayerController::ObservePhysicalKey(FKey Key, bool bDown,bool bChord)
                     const float ForwardInput=I==Dodge?DodgeDirection.X:float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Forward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Forward)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Backward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Backward)));
                     const float RightInput=I==Dodge?DodgeDirection.Y:float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Right))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Right)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Left))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Left)));
                     if(U04B::InputDiagnosticEnabled(GetWorld())){auto J=GetU04InputDiagnostic();J->SetNumberField(TEXT("command"),double(CombatCommandSequence+1));J->SetNumberField(TEXT("commandType"),uint8(Commands[I-Attack]));J->SetNumberField(TEXT("sentX"),ForwardInput);J->SetNumberField(TEXT("sentY"),RightInput);U04B::Event(GetWorld(),TEXT("IntentDirection"),J);}
+                    if(I==SkillQ||I==SkillE)
+                    {
+                        const uint8 SlotIndex=I==SkillQ?0:1;
+                        const auto& Loadout=C->Combat->GetU06Loadout();
+                        const uint32 ExpectedLegacy=I==SkillQ?AnimeMMORPG::U06::KiemVuCode::HuTram:AnimeMMORPG::U06::KiemVuCode::PhaThe;
+                        const bool bUseLegacy=Loadout.Profession==uint8(AnimeMMORPG::U06::EProfession::KiemVu)
+                            &&(!Loadout.SlotCodes.IsValidIndex(SlotIndex)||Loadout.SlotCodes[SlotIndex]==ExpectedLegacy);
+                        if(!bUseLegacy)
+                        {
+                            C->Combat->SubmitSkillSlotIntent(SlotIndex,++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw,GetControlRotation().Pitch,FVector2D(ForwardInput,RightInput));
+                            continue;
+                        }
+                    }
                     C->Combat->SubmitCombatIntent(Commands[I-Attack],++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw,FVector2D(ForwardInput,RightInput));
+                }
+                for(int32 ExtIdx=AnimeMMORPG::U06::SkillR;ExtIdx<=AnimeMMORPG::U06::Skill4;++ExtIdx)
+                {
+                    if(ExtendedPrefs.Keys.IsValidIndex(ExtIdx)&&CanonicalKey(Key)==CanonicalKey(ExtendedPrefs.Keys[ExtIdx]))
+                    {
+                        const float ForwardInput=float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Forward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Forward)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Backward))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Backward)));
+                        const float RightInput=float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Right))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Right)))-float(IsInputKeyDown(ControlKey(AnimeMMORPG::U01::Left))&&ReleaseGate.Allows(ControlKey(AnimeMMORPG::U01::Left)));
+                        C->Combat->SubmitSkillSlotIntent(uint8(2+ExtIdx),++CombatCommandSequence,GetWorld()->GetTimeSeconds(),GetControlRotation().Yaw,GetControlRotation().Pitch,FVector2D(ForwardInput,RightInput));
+                    }
                 }
             }
     }
@@ -322,6 +347,8 @@ void AU01PlayerController::QuarantineHeldKeys()
 {
     if(PhysicalDown(EKeys::LeftMouseButton))ReleaseGate.Down(EKeys::LeftMouseButton,true);
     for(FKey Binding:GetPreferences().Keys)for(FKey Key:AnimeMMORPG::U01::PhysicalKeys(Binding))
+        if(PhysicalDown(Key))ReleaseGate.Down(Key,true);
+    for(FKey Binding:ExtendedPrefs.Keys)for(FKey Key:AnimeMMORPG::U01::PhysicalKeys(Binding))
         if(PhysicalDown(Key))ReleaseGate.Down(Key,true);
     ReleaseGate.Lock();
 }

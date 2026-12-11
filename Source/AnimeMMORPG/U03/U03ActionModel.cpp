@@ -141,6 +141,8 @@ void FTimelineModel::StartSkill(const U06::FSkillDefinition& Resolved,double T,d
             EffectContainer.GrantTag(E.Tag,E.DurationSeconds,T);
         else if(E.Kind==U06::EEffectKind::AmmoAction)
             AmmoState.Refill(int32(E.Magnitude),E.AmmoAction==U06::EAmmoActionKind::RefillFull);
+        else if(E.Kind==U06::EEffectKind::EnergyRestore)
+            Resource.RestoreEnergy(E.Magnitude,T);
         else
             PendingCastSelfEffects.Add(E);
     }
@@ -450,7 +452,8 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         const auto SlotId=LoadoutState.GetSlot(I.SkillSlot);
         const auto* RawDef=SlotId.IsValid()?SkillRegistry.FindByCode(SlotId.Code):nullptr;
         if(!RawDef||!RawDef->IsValid())return EAdmission::Unsupported;
-        const auto Resolved=RawDef->ResolveForRuleSet(LoadoutState.RuleSet);
+        const bool bTagEnhance=RawDef->TagEnhancement.bEnabled&&EffectContainer.HasTag(RawDef->TagEnhancement.ConsumeTag,Now);
+        const auto Resolved=RawDef->ResolveForCast(LoadoutState.RuleSet,bTagEnhance);
         if(!Resolved.Policy.bAllowAirborne&&(!bGrounded||!C.bGrounded))return EAdmission::Locked;
         if(AmmoState.bReloading)return EAdmission::Busy;
         if(Action)
@@ -465,6 +468,8 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         Resource.SpendEnergy(Resolved.EnergyCost,Now);
         AmmoState.Spend(Resolved.AmmoCost);
         CooldownBook.Spend(Resolved,Now);
+        if(bTagEnhance)
+            EffectContainer.ConsumeTag(RawDef->TagEnhancement.ConsumeTag,Now);
         if(Resolved.Policy.bConsumeRequiredTag&&Resolved.Policy.RequiredTag!=U06::ESkillTag::None)
             EffectContainer.ConsumeTag(Resolved.Policy.RequiredTag,Now);
         ClearPending();GraceEnd=0;

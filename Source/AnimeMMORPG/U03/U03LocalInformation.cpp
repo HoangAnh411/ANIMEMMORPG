@@ -5,6 +5,7 @@
 #include "U02/U02NetworkState.h"
 #include "GameFramework/GameStateBase.h"
 #include "U02/U02VitalComponent.h"
+#include "U02/U02CombatComponent.h"
 #include "U02/U02LabDummy.h"
 #include "Components/CapsuleComponent.h"
 #include "Engine/LocalPlayer.h"

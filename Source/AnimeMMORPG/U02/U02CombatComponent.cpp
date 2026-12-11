@@ -1,4 +1,5 @@
 #include "U02CombatComponent.h"
+#include "U06/U06KiemVuCatalog.h"
 #include "U04/U04BFPSFixture.h"
 #include "U04/U04C1Profile.h"
 #include "U02NetworkState.h"
@@ -72,6 +73,13 @@ void UU02CombatComponent::BeginPlay()
     if(C->HasAuthority())
     {
         Model=MakeUnique<AnimeMMORPG::U03::FTimelineModel>(FLifeId{C->NetworkPawnId,1},GetWorld()->GetTimeSeconds());
+        if(!C->IsA<AU03Monster>())
+        {
+            AnimeMMORPG::U06::RegisterKiemVuCatalog(Model->Registry());
+            const auto DefaultSlots=AnimeMMORPG::U06::DefaultKiemVuSlots(AnimeMMORPG::U06::ESpecTag::Base);
+            for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount&&I<DefaultSlots.Num();++I)
+                Model->Loadout().Slots[I]=DefaultSlots[I];
+        }
         Publish(Model->Time(),true);GetWorld()->GetSubsystem<UU02CollisionWorld>()->RegisterCombat(this);
     }
 }
@@ -146,8 +154,30 @@ bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession Ne
         W->RebaseResetSubject(Character());
     }
     Snapshot.ActionSequence=0;Snapshot.Phase=uint8(EPhase::Idle);Snapshot.bLocked=false;
+    RepLoadout.LastNotice=OutReason;
     Publish(Now,true);
     return true;
+}
+void UU02CombatComponent::RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf,AnimeMMORPG::U06::ESpecTag NewSpec,const TArray<uint32>& SlotCodes)
+{
+    if(!Character())return;
+    if(Character()->HasAuthority())ServerRequestBuildSwitch_Implementation(uint8(NewProf),uint8(NewSpec),SlotCodes);
+    else ServerRequestBuildSwitch(uint8(NewProf),uint8(NewSpec),SlotCodes);
+}
+void UU02CombatComponent::ServerRequestBuildSwitch_Implementation(uint8 NewProf,uint8 NewSpec,const TArray<uint32>& SlotCodes)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    TArray<AnimeMMORPG::U06::FSkillId> NewSlots;
+    NewSlots.Reserve(SlotCodes.Num());
+    for(uint32 Code:SlotCodes)
+    {
+        if(const auto* Def=Model->Registry().FindByCode(Code)) NewSlots.Add(Def->Id);
+        else NewSlots.Add(AnimeMMORPG::U06::FSkillId{});
+    }
+    FString Notice;
+    const bool Ok=ApplyBuildSwitchClean(static_cast<AnimeMMORPG::U06::EProfession>(NewProf),static_cast<AnimeMMORPG::U06::ESpecTag>(NewSpec),NewSlots,GetWorld()->GetTimeSeconds(),Notice);
+    RepLoadout.LastNotice=Ok?TEXT("OK"):Notice;
+    Character()->ForceNetUpdate();
 }
 void UU02CombatComponent::ServerAttack_Implementation(uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life)
 {ReceiveIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw,Pawn,Life);}
@@ -351,7 +381,7 @@ bool UU02CombatComponent::ResetEncounterCombat(double Now)
 }
 void UU02CombatComponent::Publish(double Now,bool Force)
 {
-    if(!Model)return;const auto Before=Snapshot;RememberCurrent(Now);const auto Life=Model->GetLife();
+    if(!Model)return;const auto Before=Snapshot;const auto BeforeRes=RepResource;const auto BeforeLoad=RepLoadout;RememberCurrent(Now);const auto Life=Model->GetLife();
     Snapshot.PawnId=Life.Pawn;Snapshot.LifeGeneration=Life.Generation;Snapshot.ServerSeconds=Now;
     if(Before.DodgeSequence!=Model->Dodge().Sequence && Snapshot.ActionSequence && !Model->Current())
     {Snapshot.Phase=uint8(EPhase::Cancelled);GetWorld()->GetSubsystem<UU02CollisionWorld>()->ObserveCombat(this);}
@@ -363,7 +393,9 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     else {Snapshot.bLocked=false;Snapshot.bYawLocked=false;if(Snapshot.ActionSequence&&Snapshot.Phase!=uint8(EPhase::Cancelled))Snapshot.Phase=uint8(EPhase::Finished);}
     const auto& D=Model->Dodge();if(Snapshot.DodgeSequence!=D.Sequence)Snapshot.DodgeOrigin=Character()->GetActorLocation();Snapshot.DodgeSequence=D.Sequence;Snapshot.DodgeCharges=D.Charges;Snapshot.DodgeStart=D.Start;Snapshot.DodgeMotionEnd=D.MotionEnd;Snapshot.DodgeLockEnd=D.LockEnd;Snapshot.DodgeNextStart=D.NextStart;Snapshot.DodgeRestoreAt=D.RestoreAt;Snapshot.DodgeDirection=D.Direction;
     if(D.Locked(Now)){Snapshot.bLocked=true;Snapshot.bYawLocked=true;}
-    Snapshot.Energy=Model->Resources().Energy();Snapshot.QReadyAt=Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::Q);Snapshot.EReadyAt=Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::E);
+    Snapshot.Energy=Model->Resources().Energy();
+    Snapshot.QReadyAt=FMath::Max(Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::Q),Model->SkillCooldowns().ReadyAt(AnimeMMORPG::U06::KiemVuCode::HuTram));
+    Snapshot.EReadyAt=FMath::Max(Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::E),Model->SkillCooldowns().ReadyAt(AnimeMMORPG::U06::KiemVuCode::PhaThe));
     const auto& F=Model->Feint();Snapshot.FeintLockEnd=F.LockEnd;Snapshot.FeintLastSuccess=F.LastSuccess;Snapshot.FeintSequence=F.Sequence;Snapshot.FeintAction=F.ActionSequence;
     const auto& Defense=Model->Defense();Snapshot.bGuard=Defense.bGuard;Snapshot.GuardSequence=Defense.GuardSequence;Snapshot.GuardYaw=Defense.Yaw;Snapshot.Posture=Defense.Posture;
     Snapshot.bParryOpen=Defense.bParryOpen;Snapshot.ParryStart=Defense.ParryStart;Snapshot.ParryEnd=Defense.ParryEnd;Snapshot.ParryReadyAt=Defense.ParryReadyAt;
@@ -394,8 +426,33 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     RepResource.bParryCounterReady=Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::ParryCounterReady,Now);
     RepResource.MoveSpeedMult=Model->Effects().GetMoveSpeedMultiplier(Now);
     RepResource.CastMoveSpeedMult=Model->Current()?Model->Current()->GetSkillDefinition().Policy.CastMoveSpeedMultiplier:0.;
+    if(const auto* A=Model->Current())
+    {
+        const auto& S=A->GetSkillDefinition();
+        RepResource.ActiveSkillCode=S.Id.Code;
+        RepResource.ActiveDeliveryKind=S.Windows.IsEmpty()?0:uint8(S.Windows[0].Delivery.Kind);
+        RepResource.bActiveUnblockable=!S.Windows.IsEmpty()&&!S.Windows[0].bBlockable;
+    }
+    else
+    {
+        RepResource.ActiveSkillCode=0;
+        RepResource.ActiveDeliveryKind=0;
+        RepResource.bActiveUnblockable=false;
+    }
+    RepResource.SkillMotionEnd=Model->SkillMotion().Sequence?Model->SkillMotion().End:0.;
+    RepResource.SlotReadyAt.SetNum(AnimeMMORPG::U06::FLoadoutState::SlotCount);
+    for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount;++I)
+    {
+        const uint32 Code=Load.Slots[I].Code;
+        double Ready=Model->SkillCooldowns().ReadyAt(Code);
+        if(Code==AnimeMMORPG::U06::KiemVuCode::HuTram)Ready=FMath::Max(Ready,Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::Q));
+        if(Code==AnimeMMORPG::U06::KiemVuCode::PhaThe)Ready=FMath::Max(Ready,Model->Resources().ReadyAt(AnimeMMORPG::U03::EAction::E));
+        RepResource.SlotReadyAt[I]=Ready;
+    }
     ++Snapshot.Revision;ApplyMotorSnapshot();
-    if(Force||Before.Phase!=Snapshot.Phase||Before.ActionSequence!=Snapshot.ActionSequence||Before.AimYawDegrees!=Snapshot.AimYawDegrees||Before.Energy!=Snapshot.Energy)Character()->ForceNetUpdate();
+    if(Force||Before.Phase!=Snapshot.Phase||Before.ActionSequence!=Snapshot.ActionSequence||Before.AimYawDegrees!=Snapshot.AimYawDegrees||Before.Energy!=Snapshot.Energy
+        ||BeforeRes.ActiveSkillCode!=RepResource.ActiveSkillCode||BeforeRes.bParryCounterReady!=RepResource.bParryCounterReady||BeforeLoad.LoadoutRevision!=RepLoadout.LoadoutRevision)
+        Character()->ForceNetUpdate();
     if(Before.ActionSequence!=Snapshot.ActionSequence&&Snapshot.ActionSequence)Trace(TEXT("ActionStarted"),Snapshot.StartSeconds);
 }
 void UU02CombatComponent::ApplyMotorSnapshot()
@@ -501,6 +558,13 @@ TSharedRef<FJsonObject> UU02CombatComponent::GetDiagnostics() const
             J->SetNumberField(TEXT("lastTargetHP"),R.Result.AfterHP);J->SetBoolField(TEXT("lastCrit"),R.Result.bCrit);J->SetBoolField(TEXT("lastDeath"),R.Result.bDied);
             J->SetStringField(TEXT("lastDamageTarget"),R.Hit.Id.Target.Pawn.ToString());J->SetNumberField(TEXT("lastDamageTargetLife"),R.Hit.Id.Target.Generation);
         }}
+    J->SetNumberField(TEXT("u06Profession"),RepLoadout.Profession);
+    J->SetNumberField(TEXT("u06Spec"),RepLoadout.Spec);
+    J->SetNumberField(TEXT("u06RuleSet"),RepLoadout.RuleSet);
+    J->SetNumberField(TEXT("u06LoadoutRevision"),double(RepLoadout.LoadoutRevision));
+    J->SetNumberField(TEXT("u06ActiveSkillCode"),double(RepResource.ActiveSkillCode));
+    J->SetBoolField(TEXT("u06ParryCounterReady"),RepResource.bParryCounterReady);
+    J->SetBoolField(TEXT("u06ActiveUnblockable"),RepResource.bActiveUnblockable);
     if(Character()&&Character()->Vital)J->SetObjectField(TEXT("vital"),Character()->Vital->GetDiagnostics());
     return J;
 }

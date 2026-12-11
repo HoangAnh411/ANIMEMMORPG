@@ -36,7 +36,7 @@ public:
     double AttackPositionSeconds=0;
     uint64 PresentedAction=0,PresentedLife=0;
     FGuid PresentedPawn;
-    void PresentCombat(const FU02RepCombatSnapshot& Snapshot,double ServerNowSeconds);
+    void PresentCombat(const FU02RepCombatSnapshot& Snapshot,double ServerNowSeconds,uint32 ActiveSkillCode=0);
 private:
     bool bPreviouslyFalling = false;
     float LandingRemaining = 0;

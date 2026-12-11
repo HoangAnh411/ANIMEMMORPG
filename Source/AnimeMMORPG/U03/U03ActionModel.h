@@ -133,6 +133,7 @@ public:
         return false;
     }
     const FResourceModel& Resources() const { return Resource; }
+    bool RestoreEnergyAt(double Amount, double T) { return Resource.RestoreEnergy(Amount, T); }
     const FDefenseState& Defense() const { return DefenseState; }
     EDefense DefendAtBarrier(FVector ToSource,FVector AttackDirection,bool Blockable,bool Parryable);
     bool HardAtBarrier(EHardCC Kind,double Duration);

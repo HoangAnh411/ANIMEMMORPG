@@ -37,6 +37,62 @@ TArray<FU03TelegraphSegment> UU03TelegraphComponent::SwordSegments(FVector Feet,
     const FVector A=Feet+FVector(0,0,190),B=A+R.Vector()*180;
     Out.Add({A,B,2});Out.Add({B,B-R.RotateVector(FVector(25,15,0)),2});Out.Add({B,B-R.RotateVector(FVector(25,-15,0)),2});return Out;
 }
+TArray<FU03TelegraphSegment> UU03TelegraphComponent::BoxSegments(FVector Feet,double Yaw,FVector CenterFromFeetCm,FVector HalfExtentsCm,float Width,bool bDoubleFrame)
+{
+    const FRotator R(0,Yaw,0);TArray<FU03TelegraphSegment> Out;
+    auto EmitBox=[&](FVector Half,float W)
+    {
+        FVector V[8];
+        for(int32 I=0;I<8;++I)
+        {
+            const FVector Local=CenterFromFeetCm+FVector((I&1)?Half.X:-Half.X,(I&2)?Half.Y:-Half.Y,(I&4)?Half.Z:-Half.Z);
+            V[I]=Feet+R.RotateVector(Local);
+        }
+        for(int32 I=0;I<8;++I)for(int32 Bit:{1,2,4})if(!(I&Bit))Out.Add({V[I],V[I|Bit],W});
+        if(bDoubleFrame && W==Width)
+        {
+            // Non-color-only unblockable X diagonals on top and bottom faces
+            Out.Add({V[4],V[7],W});Out.Add({V[5],V[6],W});
+            Out.Add({V[0],V[3],W});Out.Add({V[1],V[2],W});
+        }
+    };
+    EmitBox(HalfExtentsCm,Width);
+    if(bDoubleFrame)EmitBox(FVector(HalfExtentsCm.X*0.85,HalfExtentsCm.Y*0.85,HalfExtentsCm.Z),Width);
+    const FVector A=Feet+FVector(0,0,CenterFromFeetCm.Z+HalfExtentsCm.Z+10.),B=A+R.Vector()*FMath::Max(120.,HalfExtentsCm.X*1.6);
+    Out.Add({A,B,2});Out.Add({B,B-R.RotateVector(FVector(25,15,0)),2});Out.Add({B,B-R.RotateVector(FVector(25,-15,0)),2});
+    return Out;
+}
+TArray<FU03TelegraphSegment> UU03TelegraphComponent::ConeSegments(FVector Feet,double Yaw,double RadiusCm,double HalfAngleDeg,double HeightCm,float Width,bool bDoubleFrame)
+{
+    const FRotator R(0,Yaw,0);TArray<FU03TelegraphSegment> Out;
+    const int32 Steps=12;
+    auto EmitArc=[&](double Rad,double Z0,double Z1,float W)
+    {
+        const FVector Origin0=Feet+FVector(0,0,Z0),Origin1=Feet+FVector(0,0,Z1);
+        FVector Prev0=FVector::ZeroVector,Prev1=FVector::ZeroVector;
+        for(int32 I=0;I<=Steps;++I)
+        {
+            const double Alpha=double(I)/double(Steps);
+            const double AngRad=FMath::DegreesToRadians(-HalfAngleDeg+2.*HalfAngleDeg*Alpha);
+            const FVector Local(FMath::Cos(AngRad)*Rad,FMath::Sin(AngRad)*Rad,0.);
+            const FVector P0=Origin0+R.RotateVector(Local);
+            const FVector P1=Origin1+R.RotateVector(Local);
+            if(I==0||I==Steps)
+            {
+                Out.Add({Origin0,P0,W});Out.Add({Origin1,P1,W});Out.Add({P0,P1,W});
+            }
+            if(I>0)
+            {
+                Out.Add({Prev0,P0,W});Out.Add({Prev1,P1,W});
+                if(I%4==0)Out.Add({P0,P1,W});
+            }
+            Prev0=P0;Prev1=P1;
+        }
+    };
+    EmitArc(RadiusCm,5.,HeightCm,Width);
+    if(bDoubleFrame)EmitArc(RadiusCm*0.85,5.,HeightCm,Width);
+    return Out;
+}
 void UU03TelegraphComponent::SetSegments(TArray<FU03TelegraphSegment> In)
 {if(Segments==In)return;Segments=MoveTemp(In);UpdateBounds();MarkRenderStateDirty();}
 FPrimitiveSceneProxy* UU03TelegraphComponent::CreateSceneProxy()

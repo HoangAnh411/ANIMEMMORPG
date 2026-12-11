@@ -495,6 +495,7 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
             else if(E.Kind==EEffectKind::StatMod&&E.DurationSeconds>0.)SourceCombat->Model->Effects().ApplyStatMod(C.Id.Action.Source,E.SourceKey?E.SourceKey:C.SkillCode,E.StatMod,E.Magnitude,E.DurationSeconds,C.TimestampSeconds);
             else if(E.Kind==EEffectKind::StateTag&&E.DurationSeconds>0.)SourceCombat->Model->Effects().GrantTag(E.Tag,E.DurationSeconds,C.TimestampSeconds);
             else if(E.Kind==EEffectKind::AmmoAction)SourceCombat->Model->Ammo().Refill(FMath::RoundToInt(E.Magnitude),E.AmmoAction==EAmmoActionKind::RefillFull);
+            else if(E.Kind==EEffectKind::EnergyRestore&&E.Magnitude>0.)SourceCombat->Model->RestoreEnergyAt(E.Magnitude,C.TimestampSeconds);
         }
     }
     if(const auto* Fixture=DefenseFixtureHits.Find(C.Id.Action))
@@ -549,14 +550,15 @@ void UU02CollisionWorld::SpawnDueEntities(double At)
             const FVector AimDir=FRotator(A->AimPitch,A->Yaw,0.).Vector().GetSafeNormal();
             if(W.Delivery.Kind==EDeliveryKind::Projectile)
             {
-                const FVector BaseOrigin=FootPos+FVector(0.,0.,135.);
+                const FVector ProjDir=W.Delivery.bHorizontalProjectile?FRotator(0.,A->Yaw,0.).Vector().GetSafeNormal():AimDir;
+                const FVector BaseOrigin=FootPos+FVector(0.,0.,W.Delivery.bHorizontalProjectile?90.:135.);
                 FVector SpawnPos=BaseOrigin;
-                const FVector MuzzleTest=BaseOrigin+AimDir*35.;
+                const FVector MuzzleTest=BaseOrigin+ProjDir*35.;
                 FCollisionQueryParams Params(SCENE_QUERY_STAT(U06Muzzle),false);
                 for(const auto& Weak:IgnoredObstructionComponents)if(auto* Comp=Weak.Get())Params.AddIgnoredComponent(Comp);
                 if(!GetWorld()->LineTraceTestByChannel(BaseOrigin,MuzzleTest,ECC_GameTraceChannel2,Params)&&EnvironmentLineClear(BaseOrigin,MuzzleTest))
                     SpawnPos=MuzzleTest;
-                EntityWorld.SpawnProjectile(GetWorld(),Pawn,A->Identity,S.Id,S.Version,W.HitIndex,W.RawDamage,W.bBlockable,W.bParryable,W.bInterrupt,W.Delivery,W.OnHitTargetEffects,W.OnHitSelfEffects,SpawnPos,AimDir,SpawnAt);
+                EntityWorld.SpawnProjectile(GetWorld(),Pawn,A->Identity,S.Id,S.Version,W.HitIndex,W.RawDamage,W.bBlockable,W.bParryable,W.bInterrupt,W.Delivery,W.OnHitTargetEffects,W.OnHitSelfEffects,SpawnPos,ProjDir,SpawnAt);
             }
             else
             {
@@ -774,7 +776,7 @@ void UU02CollisionWorld::DrainAt(double Now)
         {
             auto* M=C->Character()->GetU01Movement();
             if(C->Model->Dodge().Moving(Stop)||Stop==C->Model->Dodge().MotionEnd)M->CommitDodge(Stop);
-            else if(C->Model->SkillMotion().Sequence)M->CommitAuthorityMotion(Stop,C->Model->GetLife().Generation,C->Model->SkillMotion().Sequence+1000000ull,false);
+            else if(C->Model->SkillMotion().Sequence&&(C->Model->SkillMotion().Moving(Stop)||Stop==C->Model->SkillMotion().End))M->CommitAuthorityMotion(Stop,C->Model->GetLife().Generation,C->Model->SkillMotion().Sequence+1000000ull,Stop==C->Model->SkillMotion().End);
             if(M->HasDodgePlan()&&M->DodgeLostGround())ApplyLifecycle(C,Stop,AnimeMMORPG::U03::ECutoff::LostGround,false);
         }
         // Lifecycle mutation has an explicit authority timestamp and precedes new endpoint contact.

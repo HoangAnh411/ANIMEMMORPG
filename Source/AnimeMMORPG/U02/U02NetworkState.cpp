@@ -1,4 +1,5 @@
 #include "U02NetworkState.h"
+#include "U06/U06KiemVuCatalog.h"
 #include "U03/U03Encounter.h"
 #include "U02CombatComponent.h"
 #include "U02VitalComponent.h"
@@ -82,6 +83,63 @@ void AU02NetworkState::ProcessFixture()
     else if(Mode==TEXT("crit"))W->SetLabCritRoll(0);
     else if(Mode==TEXT("reset"))W->ResetLabDummies();
     else if(Mode==TEXT("concurrent")){for(TActorIterator<AU01Character> It(GetWorld());It;++It){const bool Locked=(It->GetU01Movement()->GetLockMask()&uint8(EU01MotorLock::Control))!=0;It->GetU01Movement()->SetControlLocked(false);It->Combat->SetControlPlaying(true);It->Combat->SubmitAttackIntent(It->Combat->GetLastCommand()+1,0,0);It->GetU01Movement()->SetControlLocked(Locked);It->Combat->SetControlPlaying(!Locked);}}
+    else if(Mode.StartsWith(TEXT("u06-")))
+    {
+        TArray<AU01Character*> P;for(TActorIterator<AU01Character> It(GetWorld());It;++It)if(!It->IsA<AU03Monster>())P.Add(*It);
+        P.Sort([](const AU01Character& X,const AU01Character& Y){return X.NetworkPawnId<Y.NetworkPawnId;});
+        const double Now=GetWorld()->GetTimeSeconds();
+        if(Mode==TEXT("u06-setup"))
+        {
+            W->bCharacterFixtureTargets=true;W->SetLabCritRoll(0.5);
+            const double Dist=A.Num()>=3?FCString::Atod(*A[2]):150.;
+            for(int32 I=0;I<P.Num();++I)
+            {
+                auto* C=P[I];C->GetU01Movement()->ResetFixtureState();
+                C->GetU01Movement()->SetControlLocked(false);C->Combat->SetControlPlaying(true);
+                C->Combat->SetSafeZoneAuthority(true);
+                const FVector Pos(I==0?0.:Dist,-6000.,110.);
+                const FRotator Rot(0.,I==0?0.:180.,0.);
+                C->SetActorLocation(Pos,false,nullptr,ETeleportType::TeleportPhysics);
+                C->SetActorRotation(Rot);C->GetU01Movement()->ForceReplicationUpdate();C->GetU01Movement()->ForceClientAdjustment();
+                if(auto* PC=Cast<APlayerController>(C->GetController())){PC->SetControlRotation(Rot);PC->ClientSetLocation(Pos,Rot);}
+            }
+        }
+        else if(Mode==TEXT("u06-slot")&&A.Num()>=4)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]),Slot=FCString::Atoi(*A[3]);
+            if(P.IsValidIndex(Idx)){const double Yaw=A.Num()>=5?FCString::Atod(*A[4]):P[Idx]->GetActorRotation().Yaw;P[Idx]->Combat->SetControlPlaying(true);P[Idx]->Combat->SubmitSkillSlotIntent(uint8(Slot),P[Idx]->Combat->GetLastCommand()+1,Now,Yaw,0.);}
+        }
+        else if(Mode==TEXT("u06-attack")&&A.Num()>=3)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]);
+            if(P.IsValidIndex(Idx)){const double Yaw=A.Num()>=4?FCString::Atod(*A[3]):P[Idx]->GetActorRotation().Yaw;P[Idx]->Combat->SetControlPlaying(true);P[Idx]->Combat->SubmitAttackIntent(P[Idx]->Combat->GetLastCommand()+1,Now,Yaw);}
+        }
+        else if(Mode==TEXT("u06-guard")&&A.Num()>=3)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]);
+            if(P.IsValidIndex(Idx)){const double Yaw=A.Num()>=4?FCString::Atod(*A[3]):P[Idx]->GetActorRotation().Yaw;P[Idx]->Combat->SetControlPlaying(true);P[Idx]->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Guard,P[Idx]->Combat->GetLastCommand()+1,Now,Yaw);}
+        }
+        else if(Mode==TEXT("u06-guardrelease")&&A.Num()>=3)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]);
+            if(P.IsValidIndex(Idx)){P[Idx]->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::GuardRelease,P[Idx]->Combat->GetLastCommand()+1,Now,P[Idx]->GetActorRotation().Yaw);}
+        }
+        else if(Mode==TEXT("u06-spec")&&A.Num()>=4)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]),SpecIdx=FCString::Atoi(*A[3]);
+            if(P.IsValidIndex(Idx))
+            {
+                const auto Spec=static_cast<AnimeMMORPG::U06::ESpecTag>(FMath::Clamp(SpecIdx,0,2));
+                FString Why;
+                P[Idx]->Combat->ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession::KiemVu,Spec,AnimeMMORPG::U06::DefaultKiemVuSlots(Spec),Now,Why);
+            }
+        }
+        else if(Mode==TEXT("u06-ruleset")&&A.Num()>=4)
+        {
+            const int32 Idx=FCString::Atoi(*A[2]),Rule=FCString::Atoi(*A[3]);
+            if(P.IsValidIndex(Idx))P[Idx]->Combat->SetRuleSetAuthority(Rule?AnimeMMORPG::U06::ERuleSet::PvP:AnimeMMORPG::U06::ERuleSet::PvE);
+        }
+    }
     else
     {
         W->SetLabCritRoll(1.-1e-9);W->ResetLabDummies();TArray<AU01Character*> P;for(TActorIterator<AU01Character> It(GetWorld());It;++It)P.Add(*It);P.Sort([](const AU01Character& X,const AU01Character& Y){return X.NetworkPawnId<Y.NetworkPawnId;});

@@ -1,5 +1,6 @@
 #include "U01AnimInstance.h"
 #include "U01Character.h"
+#include "U06/U06KiemVuCatalog.h"
 #include "U02/U02Presentation.h"
 #include "U02/U02NetworkState.h"
 #include "EngineUtils.h"
@@ -54,7 +55,7 @@ void UU01AnimInstance::NativeUpdateAnimation(float Dt)
         const auto& Snapshot=Character->Combat->GetCombatSnapshot();
         if(Snapshot.DodgeSequence && ServerNow>=Snapshot.DodgeStart && ServerNow<Snapshot.DodgeMotionEnd)
         {PoseIndex=1;GroundSpeed=1200;LandingRemaining=0;} // Existing locomotion blockout only; no motor/root-motion authority.
-        PresentCombat(Character->Combat->GetCombatSnapshot(),ServerNow);
+        PresentCombat(Character->Combat->GetCombatSnapshot(),ServerNow,Character->Combat->GetU06ResourceState().ActiveSkillCode);
         const auto& S=Character->Combat->GetCombatSnapshot();int32 Pose=-1;
         if(S.DodgeSequence&&ServerNow>=S.DodgeStart&&ServerNow<S.DodgeMotionEnd)Pose=0;
         if(S.bGuard)Pose=1;
@@ -70,9 +71,19 @@ void UU01AnimInstance::NativeUpdateAnimation(float Dt)
     }
 }
 
-void UU01AnimInstance::PresentCombat(const FU02RepCombatSnapshot& S,double Now)
+void UU01AnimInstance::PresentCombat(const FU02RepCombatSnapshot& S,double Now,uint32 ActiveSkillCode)
 {
     UAnimMontage* Selected=S.DefinitionId==3?QMontage.Get():S.DefinitionId==4?EMontage.Get():S.DefinitionId==1?Attack2Montage.Get():S.DefinitionId==2?Attack3Montage.Get():AttackMontage.Get();
+    if(ActiveSkillCode>=4000u)
+    {
+        using namespace AnimeMMORPG::U06::KiemVuCode;
+        if(ActiveSkillCode==PhaThe||ActiveSkillCode==TruyPhong||ActiveSkillCode==PhanKiem||ActiveSkillCode==NghichTram||ActiveSkillCode==DichBo||ActiveSkillCode==XungPhong||ActiveSkillCode==ChanKiem)
+            Selected=EMontage?EMontage.Get():Selected;
+        else if(ActiveSkillCode==LienTram||ActiveSkillCode==ThoatThan)
+            Selected=Attack3Montage?Attack3Montage.Get():Selected;
+        else
+            Selected=QMontage?QMontage.Get():Selected;
+    }
     if(!Selected)return;
     // Stale snapshots/stops from an older life/action cannot stop a newer montage.
     if(PresentedPawn==S.PawnId && (S.LifeGeneration<PresentedLife ||

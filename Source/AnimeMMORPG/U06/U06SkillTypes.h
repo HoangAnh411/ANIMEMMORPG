@@ -12,7 +12,7 @@ enum class ERuleSet : uint8 { PvE = 0, PvP = 1 };
 enum class ESpecTag : uint8 { Base = 0, SpecA = 1, SpecB = 2 };
 enum class EDeliveryKind : uint8 { MeleeBox = 0, MeleeCone = 1, AoESphere = 2, Projectile = 3, Trap = 4, Zone = 5, SelfUtility = 6 };
 enum class EMotionDirectionMode : uint8 { AimForward = 0, AimBackward = 1, MoveInputOrBackward = 2 };
-enum class EEffectKind : uint8 { None = 0, Damage = 1, DoT = 2, Heal = 3, Shield = 4, HardCC = 5, Slow = 6, StatMod = 7, StateTag = 8, AmmoAction = 9 };
+enum class EEffectKind : uint8 { None = 0, Damage = 1, DoT = 2, Heal = 3, Shield = 4, HardCC = 5, Slow = 6, StatMod = 7, StateTag = 8, AmmoAction = 9, EnergyRestore = 10 };
 enum class EStatModKind : uint8 { AttackFactor = 0, Defense = 1, CritChance = 2, MoveSpeedMultiplier = 3 };
 enum class EAmmoActionKind : uint8 { RefillFull = 0, RefillDelta = 1 };
 enum class ESkillTag : uint8 { None = 0, ParryCounterReady = 1, AimSteady = 2, MarkedTarget = 3 };
@@ -95,6 +95,7 @@ struct FDeliverySpec
     double MaxRangeCm = 2800.;
     double GravityCmPerSec2 = 0.;
     int32 MaxPierce = 1;
+    bool bHorizontalProjectile = false;
     bool bExplodeOnImpact = false;
     double ExplodeRadiusCm = 0.;
     // Trap & Zone parameters.
@@ -182,6 +183,15 @@ struct FPvPOverride
     FString SummaryNote;
 };
 
+struct FTagEnhancement
+{
+    bool bEnabled = false;
+    ESkillTag ConsumeTag = ESkillTag::None;
+    double Duration = 0.;
+    TArray<FSkillWindow> Windows;
+    FPvPOverride PvPOverride;
+};
+
 struct FSkillDefinition
 {
     FSkillId Id;
@@ -202,6 +212,7 @@ struct FSkillDefinition
     TArray<FSkillWindow> Windows;
     TArray<FEffectSpec> OnCastSelfEffects;
     FPvPOverride PvPOverride;
+    FTagEnhancement TagEnhancement;
     FString DisplayName;
     FString ShortSummary;
     FString MontageKey;
@@ -233,17 +244,41 @@ struct FSkillDefinition
             if (!FMath::IsFinite(Motion.StartOffsetSeconds) || !FMath::IsFinite(Motion.EndOffsetSeconds) || !FMath::IsFinite(Motion.DistanceCm)) return false;
             if (Motion.StartOffsetSeconds < 0. || Motion.EndOffsetSeconds <= Motion.StartOffsetSeconds || Motion.EndOffsetSeconds > Duration || Motion.DistanceCm <= 0.) return false;
         }
-        TSet<uint16> SeenHits;
-        for (const auto& W : Windows)
+        auto ValidateWindows = [](const TArray<FSkillWindow>& List, double Dur) -> bool
         {
-            if (SeenHits.Contains(W.HitIndex)) return false;
-            SeenHits.Add(W.HitIndex);
-            if (!FMath::IsFinite(W.ActiveStart) || !FMath::IsFinite(W.ActiveEnd)) return false;
-            if (W.ActiveStart < 0. || W.ActiveEnd <= W.ActiveStart || W.ActiveEnd > Duration) return false;
-            if (W.RawDamage < 0) return false;
-            if (W.Delivery.Kind == EDeliveryKind::Projectile && (W.Delivery.SpeedCmPerSec <= 0. || W.Delivery.MaxRangeCm <= 0. || W.Delivery.MaxPierce < 1)) return false;
+            TSet<uint16> SeenHits;
+            for (const auto& W : List)
+            {
+                if (SeenHits.Contains(W.HitIndex)) return false;
+                SeenHits.Add(W.HitIndex);
+                if (!FMath::IsFinite(W.ActiveStart) || !FMath::IsFinite(W.ActiveEnd)) return false;
+                if (W.ActiveStart < 0. || W.ActiveEnd <= W.ActiveStart || W.ActiveEnd > Dur) return false;
+                if (W.RawDamage < 0) return false;
+                if (W.Delivery.Kind == EDeliveryKind::Projectile && (W.Delivery.SpeedCmPerSec <= 0. || W.Delivery.MaxRangeCm <= 0. || W.Delivery.MaxPierce < 1)) return false;
+            }
+            return true;
+        };
+        if (!ValidateWindows(Windows, Duration)) return false;
+        if (TagEnhancement.bEnabled)
+        {
+            if (TagEnhancement.ConsumeTag == ESkillTag::None) return false;
+            const double EnhDur = TagEnhancement.Duration > 0. ? TagEnhancement.Duration : Duration;
+            if (!FMath::IsFinite(EnhDur) || EnhDur <= 0.) return false;
+            if (!TagEnhancement.Windows.IsEmpty() && !ValidateWindows(TagEnhancement.Windows, EnhDur)) return false;
         }
         return true;
+    }
+
+    FSkillDefinition ResolveForCast(ERuleSet RuleSet, bool bTagEnhancementActive) const
+    {
+        FSkillDefinition Out = *this;
+        if (bTagEnhancementActive && TagEnhancement.bEnabled)
+        {
+            if (TagEnhancement.Duration > 0.) Out.Duration = TagEnhancement.Duration;
+            if (!TagEnhancement.Windows.IsEmpty()) Out.Windows = TagEnhancement.Windows;
+            Out.PvPOverride = TagEnhancement.PvPOverride;
+        }
+        return Out.ResolveForRuleSet(RuleSet);
     }
 
     FSkillDefinition ResolveForRuleSet(ERuleSet RuleSet) const

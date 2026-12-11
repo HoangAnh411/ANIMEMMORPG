@@ -5,6 +5,7 @@
 #include "U01ControlPolicy.h"
 #include "U01Settings.h"
 #include "U03/U03TargetModel.h"
+#include "U06/U06ExtendedBindings.h"
 #include "U01PlayerController.generated.h"
 
 class FJsonObject;
@@ -62,6 +63,7 @@ public:
     bool ObservePhysicalKey(FKey Key, bool bDown, bool bChord=false);
     bool IsGameWindowActive() const;
     const AnimeMMORPG::U01::FPreferences& GetPreferences() const;
+    const AnimeMMORPG::U06::FExtendedPreferences& GetExtendedPreferences() const { return ExtendedPrefs; }
     void BeginRebind(int32 Action);
     void CancelRebind();
     int32 GetPendingRebind() const {return PendingRebind;}
@@ -96,6 +98,7 @@ private:
     void UpdateEncounterInformation();
     UPROPERTY(Transient) TObjectPtr<UU01Menu> MenuWidget;
     UPROPERTY(Transient) TObjectPtr<UU01SettingsSubsystem> Settings;
+    AnimeMMORPG::U06::FExtendedPreferences ExtendedPrefs;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> LocalMapping;
     TWeakObjectPtr<APawn> PresentationPawn;
     TSet<FKey> ObservedKeys;
