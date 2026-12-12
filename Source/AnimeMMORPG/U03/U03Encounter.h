@@ -11,6 +11,7 @@
 class AU01PlayerController;
 class UU02CollisionWorld;
 class UU03MonsterStateComponent;
+struct FU07CharacterSnapshot;
 
 USTRUCT()
 struct FU03EncounterSnapshot
@@ -78,10 +79,15 @@ public:
     AU03EncounterGameMode();
     virtual void RestartPlayer(AController* Player) override;
     virtual void PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage) override;
+    virtual FString InitNewPlayer(APlayerController* NewPlayerController,const FUniqueNetIdRepl& UniqueId,const FString& Options,const FString& Portal=TEXT("")) override;
+    virtual void PostLogin(APlayerController* NewPlayer) override;
     virtual void Logout(AController* Exiting) override;
+    void CompleteU07PlayerHydration(APlayerController* PC,const FU07CharacterSnapshot& Snapshot);
+    void KickU07Player(APlayerController* PC,const FString& Reason);
 private:
     bool IsRegression() const;
     bool IsSparring() const;
+    bool IsU07SafeHub() const;
 };
 
 UCLASS()

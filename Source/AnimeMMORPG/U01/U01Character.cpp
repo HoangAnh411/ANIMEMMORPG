@@ -9,6 +9,9 @@
 #include "U02/U02VitalComponent.h"
 #include "U02/U02HurtboxComponent.h"
 #include "U03/U03Encounter.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 
 void UU01CharacterMovement::BeginPlay()
 {
@@ -253,9 +256,11 @@ AU01Character::AU01Character(const FObjectInitializer& ObjectInitializer)
     RifleRoot->SetupAttachment(GetMesh(), TEXT("U01_Sword_R"));
     RifleBody = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U06RifleBody"));
     RifleBarrel = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U06RifleBarrel"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> RifleCubeMesh(TEXT("/Engine/BasicShapes/Cube.Cube"));
     for (auto* Part : {RifleBody.Get(), RifleBarrel.Get()})
     {
         Part->SetupAttachment(RifleRoot);
+        if (RifleCubeMesh.Succeeded()) Part->SetStaticMesh(RifleCubeMesh.Object);
         Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
         Part->SetGenerateOverlapEvents(false);
         Part->SetCanEverAffectNavigation(false);
@@ -266,14 +271,107 @@ AU01Character::AU01Character(const FObjectInitializer& ObjectInitializer)
     RifleBody->SetRelativeScale3D(FVector(.48,.08,.11));
     RifleBarrel->SetRelativeLocation(FVector(66,0,4));
     RifleBarrel->SetRelativeScale3D(FVector(.56,.04,.04));
+
+    U07CosmeticHairAccent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U07CosmeticHairAccent"));
+    U07CosmeticBodyAccent = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("U07CosmeticBodyAccent"));
+    for (auto* Accent : {U07CosmeticHairAccent.Get(), U07CosmeticBodyAccent.Get()})
+    {
+        Accent->SetupAttachment(GetMesh());
+        if (RifleCubeMesh.Succeeded()) Accent->SetStaticMesh(RifleCubeMesh.Object);
+        Accent->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+        Accent->SetGenerateOverlapEvents(false);
+        Accent->SetCanEverAffectNavigation(false);
+        Accent->SetCastShadow(false);
+        Accent->SetVisibility(false);
+    }
+    U07CosmeticHairAccent->SetRelativeLocation(FVector(0.f, 0.f, 178.f));
+    U07CosmeticHairAccent->SetRelativeScale3D(FVector(0.24f, 0.24f, 0.14f));
+    U07CosmeticBodyAccent->SetRelativeLocation(FVector(-14.f, 0.f, 126.f));
+    U07CosmeticBodyAccent->SetRelativeScale3D(FVector(0.08f, 0.34f, 0.38f));
 }
 
 void AU01Character::UpdateWeaponBlockout(bool bRifle)
 {
     for (auto* Part : {SwordBlade.Get(), SwordGuard.Get(), SwordGrip.Get()})
         if (Part) Part->SetVisibility(!bRifle);
+    UStaticMesh* FallbackCube = nullptr;
     for (auto* Part : {RifleBody.Get(), RifleBarrel.Get()})
-        if (Part) Part->SetVisibility(bRifle);
+    {
+        if (!Part) continue;
+        if (bRifle && !Part->GetStaticMesh())
+        {
+            if (!FallbackCube) FallbackCube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+            if (FallbackCube) Part->SetStaticMesh(FallbackCube);
+        }
+        Part->SetVisibility(bRifle);
+    }
+}
+
+void AU01Character::SetU07CharacterIdentity(const FU07RepCharacterIdentity& InIdentity)
+{
+    if (!HasAuthority()) return;
+    U07Identity = InIdentity;
+    U07Identity.Appearance.ClampValid();
+    ApplyU07AppearanceVisuals();
+    ForceNetUpdate();
+}
+
+void AU01Character::OnRep_U07Identity()
+{
+    ApplyU07AppearanceVisuals();
+}
+
+void AU01Character::ApplyU07AppearanceVisuals()
+{
+    // Strictly cosmetic blockout variation: NEVER mutates Capsule, Hurtbox, Vital stats, or Movement.
+    const bool bShow = U07Identity.bHasPersistenceIdentity;
+    if (U07CosmeticHairAccent)
+    {
+        U07CosmeticHairAccent->SetVisibility(bShow);
+        if (bShow)
+        {
+            static const FVector HairScales[4] = {
+                FVector(0.24f, 0.24f, 0.12f),
+                FVector(0.28f, 0.26f, 0.18f),
+                FVector(0.32f, 0.22f, 0.22f),
+                FVector(0.22f, 0.30f, 0.16f)
+            };
+            const int32 HairIdx = FMath::Clamp(U07Identity.Appearance.HairPreset, 0, 3);
+            U07CosmeticHairAccent->SetRelativeScale3D(HairScales[HairIdx]);
+            if (GetNetMode() != NM_DedicatedServer && U07CosmeticHairAccent->GetNumMaterials() > 0)
+            {
+                if (UMaterialInstanceDynamic* MID = U07CosmeticHairAccent->CreateAndSetMaterialInstanceDynamic(0))
+                {
+                    const FLinearColor Col = FU07AppearanceSpec::ColorForTintId(U07Identity.Appearance.AccentTintId);
+                    MID->SetVectorParameterValue(TEXT("Color"), Col);
+                    MID->SetVectorParameterValue(TEXT("BaseColor"), Col);
+                }
+            }
+        }
+    }
+    if (U07CosmeticBodyAccent)
+    {
+        U07CosmeticBodyAccent->SetVisibility(bShow);
+        if (bShow)
+        {
+            static const FVector BodyScales[3] = {
+                FVector(0.08f, 0.32f, 0.36f),
+                FVector(0.10f, 0.36f, 0.42f),
+                FVector(0.09f, 0.28f, 0.46f)
+            };
+            const int32 BodyIdx = FMath::Clamp(U07Identity.Appearance.BodyPreset, 0, 2);
+            U07CosmeticBodyAccent->SetRelativeScale3D(BodyScales[BodyIdx]);
+            if (GetNetMode() != NM_DedicatedServer && U07CosmeticBodyAccent->GetNumMaterials() > 0)
+            {
+                if (UMaterialInstanceDynamic* MID = U07CosmeticBodyAccent->CreateAndSetMaterialInstanceDynamic(0))
+                {
+                    const FLinearColor Col = FU07AppearanceSpec::ColorForTintId(U07Identity.Appearance.PrimaryTintId);
+                    MID->SetVectorParameterValue(TEXT("Color"), Col);
+                    MID->SetVectorParameterValue(TEXT("BaseColor"), Col);
+                }
+            }
+        }
+    }
 }
 
 void AU01Character::SetControlLocked(bool bLocked)

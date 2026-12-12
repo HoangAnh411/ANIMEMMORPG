@@ -3,6 +3,7 @@
 #include "U03MonsterStateComponent.h"
 #include "U06/U06CombatHUD.h"
 #include "U06/U06SparringArena.h"
+#include "U07/U07BackendSubsystem.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -13,6 +14,7 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/TextRenderComponent.h"
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
@@ -207,7 +209,32 @@ AU03EncounterGameMode::AU03EncounterGameMode()
 }
 void AU03EncounterGameMode::RestartPlayer(AController* Controller)
 {
+    if(UGameInstance* GI=GetGameInstance())
+        if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+            if(U07->IsServerPersistenceEnabled()&&U07->IsControllerPendingHydration(Controller))
+                return; // Defer pawn spawn until async Backend claim-character succeeds (0 surviving pawn on reject).
     Super::RestartPlayer(Controller);auto* PC=Cast<AU01PlayerController>(Controller);auto* P=PC?Cast<AU01Character>(PC->GetPawn()):nullptr;
+    if(P&&IsU07SafeHub())
+    {
+        bool bHasZone=false;
+        for(TActorIterator<AU06SafeZoneVolume> It(GetWorld());It;++It){bHasZone=true;break;}
+        if(!bHasZone)
+        {
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride=ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            if(auto* Zone=GetWorld()->SpawnActor<AU06SafeZoneVolume>(AU06SafeZoneVolume::StaticClass(),FTransform(FVector(14000.,-1200.,98.15)),Params))
+                Zone->ConfigureZone(FVector(900.,700.,260.),TEXT("[ KHU AN TOAN - SAFE HUB U07 | NHAN K ]"));
+        }
+        int32 Index=0;
+        for(TActorIterator<AU01Character> It(GetWorld());It;++It)
+            if(*It&&*It!=P&&!It->IsA<AU03Monster>())++Index;
+        const FTransform SpawnX(FRotator::ZeroRotator,FVector(13800.+(Index%4)*180.,-1200.,98.15));
+        P->SetActorTransform(SpawnX,false,nullptr,ETeleportType::TeleportPhysics);
+        PC->SetControlRotation(SpawnX.Rotator());
+        if(auto* W=GetWorld()->GetSubsystem<UU02CollisionWorld>())W->RebaseResetSubject(P);
+        if(P->Combat){P->Combat->SetSafeZoneAuthority(true);P->Combat->ClearCombatTimerForStaging();}
+        return;
+    }
     if(P&&UGameplayStatics::ParseOption(OptionsString,TEXT("U03TabFixture"))==TEXT("1"))
     {
         P->SetActorLocation(FVector(15000,0,98.15),false,nullptr,ETeleportType::TeleportPhysics);GetWorld()->GetSubsystem<UU02CollisionWorld>()->RebaseResetSubject(P);
@@ -242,11 +269,80 @@ void AU03EncounterGameMode::RestartPlayer(AController* Controller)
 }
 bool AU03EncounterGameMode::IsRegression() const {return UGameplayStatics::ParseOption(OptionsString,TEXT("U03Regression"))==TEXT("1");}
 bool AU03EncounterGameMode::IsSparring() const {return UGameplayStatics::ParseOption(OptionsString,TEXT("U06Sparring"))==TEXT("1");}
+bool AU03EncounterGameMode::IsU07SafeHub() const {return UGameplayStatics::ParseOption(OptionsString,TEXT("U07SafeHub"))==TEXT("1");}
 void AU03EncounterGameMode::PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage)
 {
-    Super::PreLogin(Options,Address,UniqueId,ErrorMessage);if(IsRegression()||IsSparring()||!ErrorMessage.IsEmpty())return;
+    Super::PreLogin(Options,Address,UniqueId,ErrorMessage);
+    if(UGameInstance* GI=GetGameInstance())
+        if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+            if(U07->IsServerPersistenceEnabled())
+                U07->HandleServerPreLogin(Options,ErrorMessage);
+    if(IsRegression()||IsSparring()||IsU07SafeHub()||!ErrorMessage.IsEmpty())return;
     int32 Count=0;for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)if(!E->GetSnapshot().bClosed)++Count;
     if(Count>=4)ErrorMessage=TEXT("C2 lab has four encounter stations");
+}
+FString AU03EncounterGameMode::InitNewPlayer(APlayerController* NewPlayerController,const FUniqueNetIdRepl& UniqueId,const FString& Options,const FString& Portal)
+{
+    if(UGameInstance* GI=GetGameInstance())
+        if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+            if(U07->IsServerPersistenceEnabled())
+                U07->RegisterServerPendingLogin(NewPlayerController,Options);
+    return Super::InitNewPlayer(NewPlayerController,UniqueId,Options,Portal);
+}
+void AU03EncounterGameMode::PostLogin(APlayerController* NewPlayer)
+{
+    Super::PostLogin(NewPlayer);
+    if(UGameInstance* GI=GetGameInstance())
+        if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+            if(U07->IsServerPersistenceEnabled())
+                U07->BeginServerClaimForPlayer(this,NewPlayer);
+}
+void AU03EncounterGameMode::CompleteU07PlayerHydration(APlayerController* PC,const FU07CharacterSnapshot& Snapshot)
+{
+    if(!PC||!HasAuthority())return;
+    if(!PC->GetPawn())RestartPlayer(PC);
+    if(PC->PlayerState&&!Snapshot.Name.IsEmpty())
+        PC->PlayerState->SetPlayerName(Snapshot.Name);
+    if(auto* Pawn=Cast<AU01Character>(PC->GetPawn()))
+    {
+        Pawn->SetU07CharacterIdentity(Snapshot.ToRepIdentity());
+        if(Pawn->Combat)
+        {
+            FString Reason;
+            Pawn->Combat->HydrateLoadoutFromPersistence(
+                static_cast<AnimeMMORPG::U06::EProfession>(Snapshot.Profession),
+                static_cast<AnimeMMORPG::U06::ESpecTag>(Snapshot.SpecTag),
+                Snapshot.SlotCodes,
+                static_cast<uint64>(FMath::Max(1,Snapshot.BuildRevision)),
+                GetWorld()?GetWorld()->GetTimeSeconds():0.,
+                Reason);
+            if(IsU07SafeHub())
+            {
+                Pawn->Combat->SetSafeZoneAuthority(true);
+                Pawn->Combat->ClearCombatTimerForStaging();
+            }
+            if(UGameInstance* GI=GetGameInstance())
+            {
+                if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+                {
+                    TWeakObjectPtr<UU07BackendSubsystem> WeakSub(U07);
+                    TWeakObjectPtr<APlayerController> WeakPC(PC);
+                    Pawn->Combat->OnBuildSwitchCommitted.AddLambda(
+                        [WeakSub,WeakPC](AnimeMMORPG::U06::EProfession P,AnimeMMORPG::U06::ESpecTag S,const TArray<uint32>& Codes)
+                        {
+                            if(WeakSub.IsValid()&&WeakPC.IsValid())
+                                WeakSub->HandleServerPawnBuildSwitch(WeakPC.Get(),P,S,Codes);
+                        });
+                }
+            }
+        }
+    }
+}
+void AU03EncounterGameMode::KickU07Player(APlayerController* PC,const FString& Reason)
+{
+    if(!PC||!HasAuthority())return;
+    if(GameSession)GameSession->KickPlayer(PC,FText::FromString(Reason));
+    else PC->ClientReturnToMainMenuWithTextReason(FText::FromString(Reason));
 }
 void AU03EncounterGameMode::Logout(AController* Exiting)
 {
@@ -254,6 +350,10 @@ void AU03EncounterGameMode::Logout(AController* Exiting)
     // cleanup. Encounter ownership survives that step and is the logout key.
     if(Exiting)
     {
+        if(UGameInstance* GI=GetGameInstance())
+            if(UU07BackendSubsystem* U07=GI->GetSubsystem<UU07BackendSubsystem>())
+                if(U07->IsServerPersistenceEnabled())
+                    U07->HandleServerLogout(Exiting);
         if(AU06SparringArena* Arena=AU06SparringArena::GetActive(GetWorld()))Arena->UnregisterFighter(Exiting);
         TArray<AU03Encounter*> Owned;
         for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)if(E->GetOwner()==Exiting)Owned.Add(*E);

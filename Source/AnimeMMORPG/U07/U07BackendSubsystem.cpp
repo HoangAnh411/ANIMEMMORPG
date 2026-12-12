@@ -1,0 +1,1377 @@
+#include "U07BackendSubsystem.h"
+#include "U07AuthFlowWidgets.h"
+#include "U01/U01Character.h"
+#include "U01/U01PlayerController.h"
+#include "U02/U02CombatComponent.h"
+#include "U03/U03Encounter.h"
+#include "U06/U06KiemVuCatalog.h"
+#include "U06/U06CoXaCatalog.h"
+#include "HttpModule.h"
+#include "Interfaces/IHttpRequest.h"
+#include "Interfaces/IHttpResponse.h"
+#include "Dom/JsonObject.h"
+#include "Dom/JsonValue.h"
+#include "Engine/GameInstance.h"
+#include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/GameModeBase.h"
+#include "GameFramework/GameSession.h"
+#include "GameFramework/PlayerController.h"
+#include "GameFramework/PlayerState.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Misc/CommandLine.h"
+#include "Misc/DateTime.h"
+#include "Misc/FileHelper.h"
+#include "Misc/Parse.h"
+#include "HAL/PlatformMisc.h"
+
+DEFINE_LOG_CATEGORY_STATIC(LogU07Persistence, Log, All);
+
+namespace
+{
+double CurrentUtcEpochSeconds()
+{
+    const FDateTime Now = FDateTime::UtcNow();
+    return static_cast<double>(Now.ToUnixTimestamp()) + static_cast<double>(Now.GetMillisecond()) / 1000.0;
+}
+
+FString NormalizeBaseUrl(FString Url)
+{
+    Url.TrimStartAndEndInline();
+    while (Url.EndsWith(TEXT("/"))) Url.LeftChopInline(1);
+    return Url;
+}
+}
+
+void UU07BackendSubsystem::Initialize(FSubsystemCollectionBase& Collection)
+{
+    Super::Initialize(Collection);
+
+    FString CmdUrl;
+    if (FParse::Value(FCommandLine::Get(), TEXT("U07BackendUrl="), CmdUrl))
+    {
+        BackendBaseUrl = NormalizeBaseUrl(CmdUrl);
+        bAutoShowAuthOnBoot = !BackendBaseUrl.IsEmpty() && !FParse::Param(FCommandLine::Get(), TEXT("U07NoAutoUI"));
+    }
+
+    FString CmdTargetSrv;
+    if (FParse::Value(FCommandLine::Get(), TEXT("U07TargetServerId="), CmdTargetSrv) && !CmdTargetSrv.IsEmpty())
+        TargetServerId = CmdTargetSrv;
+
+    FString CmdSrvId;
+    if (FParse::Value(FCommandLine::Get(), TEXT("U07ServerId="), CmdSrvId) && !CmdSrvId.IsEmpty())
+        ServerInstanceId = CmdSrvId;
+    else
+    {
+        const FString EnvSrvId = FPlatformMisc::GetEnvironmentVariable(TEXT("U07_SERVER_INSTANCE_ID"));
+        if (!EnvSrvId.IsEmpty()) ServerInstanceId = EnvSrvId;
+    }
+
+    // Strict trust boundary: NEVER load server secrets into a client process.
+    bServerAuthAllowed = IsRunningDedicatedServer() || FParse::Param(FCommandLine::Get(), TEXT("U07ServerAuth"));
+    if (bServerAuthAllowed)
+    {
+        ServerKey = FPlatformMisc::GetEnvironmentVariable(TEXT("U07_SERVER_KEY"));
+        TicketHmacSecret = FPlatformMisc::GetEnvironmentVariable(TEXT("U07_TICKET_HMAC_SECRET"));
+    }
+
+#if !UE_BUILD_SHIPPING
+    FParse::Value(FCommandLine::Get(), TEXT("U07NetTestCommands="), NetTestCommandFile);
+#endif
+
+    if (IsBackendConfigured())
+    {
+        auto Info = MakeShared<FJsonObject>();
+        Info->SetStringField(TEXT("event"), TEXT("SubsystemInitialized"));
+        Info->SetStringField(TEXT("backend_url"), BackendBaseUrl);
+        Info->SetBoolField(TEXT("dedicated_server"), IsRunningDedicatedServer());
+        Info->SetBoolField(TEXT("server_persistence_enabled"), IsServerPersistenceEnabled());
+        Info->SetStringField(TEXT("server_instance_id"), ServerInstanceId);
+        EmitStructuredEvent(TEXT("U07_INIT"), Info);
+    }
+}
+
+void UU07BackendSubsystem::Deinitialize()
+{
+    for (auto& Pair : ServerSessions)
+    {
+        if (Pair.Value.bHydrated && !Pair.Value.bReleaseSent)
+        {
+            Pair.Value.bReleaseSent = true;
+            SendServerRelease(Pair.Value, TEXT("server_shutdown"));
+        }
+    }
+    ServerSessions.Empty();
+    ActiveSession.Reset();
+    CachedCharacters.Empty();
+    ServerKey.Empty();
+    TicketHmacSecret.Empty();
+    Super::Deinitialize();
+}
+
+void UU07BackendSubsystem::SetBackendBaseUrl(const FString& InUrl)
+{
+    BackendBaseUrl = NormalizeBaseUrl(InUrl);
+}
+
+void UU07BackendSubsystem::ConfigureLocalhostProxyBypassIfNeeded() const
+{
+    if (BackendBaseUrl.Contains(TEXT("127.0.0.1")) || BackendBaseUrl.Contains(TEXT("localhost")) || BackendBaseUrl.Contains(TEXT("[::1]")))
+    {
+        FPlatformMisc::SetEnvironmentVar(TEXT("NO_PROXY"), TEXT("127.0.0.1,localhost,::1"));
+        FPlatformMisc::SetEnvironmentVar(TEXT("no_proxy"), TEXT("127.0.0.1,localhost,::1"));
+        FHttpModule::Get().SetProxyAddress(TEXT(""));
+    }
+}
+
+TArray<FString> UU07BackendSubsystem::CollectRedactionSecrets() const
+{
+    TArray<FString> Out;
+    if (!ServerKey.IsEmpty()) Out.Add(ServerKey);
+    if (!TicketHmacSecret.IsEmpty()) Out.Add(TicketHmacSecret);
+    if (!ActiveSession.SessionToken.IsEmpty()) Out.Add(ActiveSession.SessionToken);
+    return Out;
+}
+
+void UU07BackendSubsystem::EmitStructuredEvent(const TCHAR* Tag, const TSharedRef<FJsonObject>& Payload) const
+{
+    Payload->SetStringField(TEXT("utc"), FDateTime::UtcNow().ToIso8601());
+    Payload->SetNumberField(TEXT("pid"), static_cast<double>(FPlatformProcess::GetCurrentProcessId()));
+    const FString Raw = AnimeMMORPG::U07::SerializeJsonObject(Payload);
+    const FString Safe = AnimeMMORPG::U07::RedactSecretsForLog(Raw, CollectRedactionSecrets());
+    UE_LOG(LogU07Persistence, Display, TEXT("%s %s"), Tag, *Safe);
+}
+
+void UU07BackendSubsystem::SendHttpJsonRequest(
+    const FString& Verb,
+    const FString& Path,
+    const TSharedPtr<FJsonObject>& BodyObj,
+    bool bUseBearerAuth,
+    bool bUseServerAuth,
+    TFunction<void(bool, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError&)> Callback)
+{
+    if (!IsBackendConfigured())
+    {
+        FU07ApiError Err;
+        Err.Code = TEXT("ERR_BACKEND_NOT_CONFIGURED");
+        Err.Message = TEXT("Chưa cấu hình địa chỉ Backend U07 (-U07BackendUrl=).");
+        if (Callback) Callback(false, 0, nullptr, Err);
+        return;
+    }
+
+    if (bUseServerAuth && !HasServerCredentials())
+    {
+        FU07ApiError Err;
+        Err.HttpStatus = 403;
+        Err.Code = TEXT("ERR_FORBIDDEN");
+        Err.Message = TEXT("Client không được phép gọi API nội bộ máy chủ.");
+        if (Callback) Callback(false, 403, nullptr, Err);
+        return;
+    }
+
+    ConfigureLocalhostProxyBypassIfNeeded();
+
+    FHttpRequestRef Req = FHttpModule::Get().CreateRequest();
+    Req->SetURL(BackendBaseUrl + Path);
+    Req->SetVerb(Verb);
+    Req->SetHeader(TEXT("Accept"), TEXT("application/json"));
+    Req->SetTimeout(10.0f);
+
+    if (bUseBearerAuth && !ActiveSession.SessionToken.IsEmpty())
+    {
+        Req->SetHeader(TEXT("Authorization"), FString::Printf(TEXT("Bearer %s"), *ActiveSession.SessionToken));
+    }
+    if (bUseServerAuth)
+    {
+        Req->SetHeader(TEXT("X-Server-Key"), ServerKey);
+        Req->SetHeader(TEXT("X-Server-Instance-Id"), ServerInstanceId);
+    }
+
+    if (BodyObj.IsValid())
+    {
+        Req->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
+        Req->SetContentAsString(AnimeMMORPG::U07::SerializeJsonObject(BodyObj.ToSharedRef()));
+    }
+    else if (Verb == TEXT("POST"))
+    {
+        Req->SetHeader(TEXT("Content-Type"), TEXT("application/json; charset=utf-8"));
+        Req->SetContentAsString(TEXT("{}"));
+    }
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    Req->OnProcessRequestComplete().BindLambda(
+        [WeakThis, Cb = MoveTemp(Callback)](FHttpRequestPtr /*Request*/, FHttpResponsePtr Response, bool bConnected) mutable
+        {
+            if (!WeakThis.IsValid()) return;
+            const int32 Status = (bConnected && Response.IsValid()) ? Response->GetResponseCode() : 0;
+            const FString Body = (bConnected && Response.IsValid()) ? Response->GetContentAsString() : FString();
+            TSharedPtr<FJsonObject> Data;
+            FU07ApiError Err;
+            const bool bOk = AnimeMMORPG::U07::ParseApiEnvelope(Status, Body, Data, Err);
+            if (Cb) Cb(bOk, Status, Data, Err);
+        });
+    Req->ProcessRequest();
+}
+
+// =========================================================================
+// Public Client API (/api/v1/*)
+// =========================================================================
+
+void UU07BackendSubsystem::CheckHealth(TFunction<void(bool, int32, int32, const FU07ApiError&)> Callback)
+{
+    SendHttpJsonRequest(TEXT("GET"), TEXT("/api/v1/health"), nullptr, false, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            int32 SchemaVer = 0, ManifestVer = 0;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetNumberField(TEXT("schema_version"), SchemaVer);
+                Data->TryGetNumberField(TEXT("manifest_version"), ManifestVer);
+            }
+            if (Cb) Cb(bOk, SchemaVer, ManifestVer, Err);
+        });
+}
+
+void UU07BackendSubsystem::RegisterWithInvite(
+    const FString& InviteCode,
+    const FString& Username,
+    const FString& Password,
+    TFunction<void(bool, const FU07AccountSession&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("invite_code"), InviteCode);
+    Body->SetStringField(TEXT("username"), Username);
+    Body->SetStringField(TEXT("password"), Password);
+    Body->SetStringField(TEXT("client_version"), TEXT("U07-B"));
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/auth/register"), Body, false, false,
+        [WeakThis, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU07AccountSession Sess;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetStringField(TEXT("account_id"), Sess.AccountId);
+                Data->TryGetStringField(TEXT("username"), Sess.Username);
+                Data->TryGetStringField(TEXT("session_id"), Sess.SessionId);
+                Data->TryGetStringField(TEXT("session_token"), Sess.SessionToken);
+                Data->TryGetStringField(TEXT("expires_at_utc"), Sess.ExpiresAtUtc);
+            }
+            if (WeakThis.IsValid())
+            {
+                if (bOk && Sess.IsValid())
+                {
+                    WeakThis->ActiveSession = Sess;
+                    WeakThis->CachedCharacters.Empty();
+                    WeakThis->LastClientNotice = FString::Printf(TEXT("Đăng ký thành công: %s"), *Sess.Username);
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("RegisterSucceeded"));
+                    Ev->SetStringField(TEXT("account_id"), Sess.AccountId);
+                    Ev->SetStringField(TEXT("username"), Sess.Username);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                else
+                {
+                    WeakThis->LastClientNotice = Err.ToDisplayString();
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("RegisterFailed"));
+                    Ev->SetStringField(TEXT("code"), Err.Code);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk && Sess.IsValid(), Sess, Err);
+        });
+}
+
+void UU07BackendSubsystem::Login(
+    const FString& Username,
+    const FString& Password,
+    TFunction<void(bool, const FU07AccountSession&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("username"), Username);
+    Body->SetStringField(TEXT("password"), Password);
+    Body->SetStringField(TEXT("client_version"), TEXT("U07-B"));
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/auth/login"), Body, false, false,
+        [WeakThis, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU07AccountSession Sess;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetStringField(TEXT("account_id"), Sess.AccountId);
+                Data->TryGetStringField(TEXT("username"), Sess.Username);
+                Data->TryGetStringField(TEXT("session_id"), Sess.SessionId);
+                Data->TryGetStringField(TEXT("session_token"), Sess.SessionToken);
+                Data->TryGetStringField(TEXT("expires_at_utc"), Sess.ExpiresAtUtc);
+            }
+            if (WeakThis.IsValid())
+            {
+                if (bOk && Sess.IsValid())
+                {
+                    WeakThis->ActiveSession = Sess;
+                    WeakThis->CachedCharacters.Empty();
+                    WeakThis->LastClientNotice = FString::Printf(TEXT("Đăng nhập thành công: %s"), *Sess.Username);
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("LoginSucceeded"));
+                    Ev->SetStringField(TEXT("account_id"), Sess.AccountId);
+                    Ev->SetStringField(TEXT("username"), Sess.Username);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                else
+                {
+                    WeakThis->LastClientNotice = Err.ToDisplayString();
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("LoginFailed"));
+                    Ev->SetStringField(TEXT("code"), Err.Code);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk && Sess.IsValid(), Sess, Err);
+        });
+}
+
+void UU07BackendSubsystem::Logout(TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    if (!ActiveSession.IsValid())
+    {
+        if (Callback) Callback(true, FU07ApiError{});
+        return;
+    }
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/auth/logout"), MakeShared<FJsonObject>(), true, false,
+        [WeakThis, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (WeakThis.IsValid())
+            {
+                WeakThis->ActiveSession.Reset();
+                WeakThis->CachedCharacters.Empty();
+                WeakThis->LastClientNotice = TEXT("Đã đăng xuất khỏi tài khoản.");
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("LogoutCompleted"));
+                Ev->SetBoolField(TEXT("ok"), bOk);
+                WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::FetchCharacters(TFunction<void(bool, const TArray<FU07CharacterSnapshot>&, const FU07ApiError&)> Callback)
+{
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("GET"), TEXT("/api/v1/characters"), nullptr, true, false,
+        [WeakThis, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            TArray<FU07CharacterSnapshot> List;
+            if (bOk && Data.IsValid())
+            {
+                const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+                if (Data->TryGetArrayField(TEXT("characters"), Arr) && Arr)
+                {
+                    for (const auto& Val : *Arr)
+                    {
+                        const TSharedPtr<FJsonObject>* CObj = nullptr;
+                        FU07CharacterSnapshot Snap;
+                        if (Val.IsValid() && Val->TryGetObject(CObj) && CObj && AnimeMMORPG::U07::CharacterSnapshotFromJsonObject(*CObj, Snap))
+                            List.Add(MoveTemp(Snap));
+                    }
+                }
+            }
+            if (WeakThis.IsValid())
+            {
+                if (bOk) WeakThis->CachedCharacters = List;
+                else WeakThis->LastClientNotice = Err.ToDisplayString();
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk, List, Err);
+        });
+}
+
+void UU07BackendSubsystem::CreateCharacter(
+    const FString& Name,
+    AnimeMMORPG::U06::EProfession Profession,
+    const FU07AppearanceSpec& Appearance,
+    TFunction<void(bool, const FU07CharacterSnapshot&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("name"), Name);
+    Body->SetNumberField(TEXT("profession"), static_cast<int32>(Profession));
+    Body->SetObjectField(TEXT("appearance"), AnimeMMORPG::U07::AppearanceToJsonObject(Appearance));
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/characters"), Body, true, false,
+        [WeakThis, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU07CharacterSnapshot Snap;
+            bool bParsed = false;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* CObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("character"), CObj) && CObj)
+                    bParsed = AnimeMMORPG::U07::CharacterSnapshotFromJsonObject(*CObj, Snap);
+            }
+            if (WeakThis.IsValid())
+            {
+                if (bOk && bParsed)
+                {
+                    WeakThis->CachedCharacters.Add(Snap);
+                    WeakThis->LastClientNotice = FString::Printf(TEXT("Đã tạo nhân vật %s."), *Snap.Name);
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("CharacterCreated"));
+                    Ev->SetStringField(TEXT("character_id"), Snap.CharacterId);
+                    Ev->SetStringField(TEXT("name"), Snap.Name);
+                    Ev->SetNumberField(TEXT("profession"), Snap.Profession);
+                    Ev->SetObjectField(TEXT("appearance"), AnimeMMORPG::U07::AppearanceToJsonObject(Snap.Appearance));
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                else
+                {
+                    WeakThis->LastClientNotice = Err.ToDisplayString();
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("CharacterCreateFailed"));
+                    Ev->SetStringField(TEXT("code"), Err.Code);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk && bParsed, Snap, Err);
+        });
+}
+
+void UU07BackendSubsystem::DeleteCharacter(const FString& CharacterId, TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("DELETE"), FString::Printf(TEXT("/api/v1/characters/%s"), *CharacterId), nullptr, true, false,
+        [WeakThis, CharacterId, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (WeakThis.IsValid())
+            {
+                if (bOk)
+                {
+                    WeakThis->CachedCharacters.RemoveAll([&](const FU07CharacterSnapshot& S) { return S.CharacterId == CharacterId; });
+                    WeakThis->LastClientNotice = TEXT("Đã xóa nhân vật.");
+                }
+                else WeakThis->LastClientNotice = Err.ToDisplayString();
+                WeakThis->OnSessionStateChanged.Broadcast();
+            }
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::RequestJoinTicket(
+    const FString& CharacterId,
+    const FString& InTargetServerId,
+    TFunction<void(bool, const FU07JoinTicketResponse&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("target_server_id"), InTargetServerId.IsEmpty() ? TargetServerId : InTargetServerId);
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), FString::Printf(TEXT("/api/v1/characters/%s/join-ticket"), *CharacterId), Body, true, false,
+        [WeakThis, CharacterId, Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU07JoinTicketResponse Resp;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetStringField(TEXT("ticket"), Resp.Ticket);
+                Data->TryGetStringField(TEXT("jti"), Resp.Jti);
+                Data->TryGetStringField(TEXT("expires_at_utc"), Resp.ExpiresAtUtc);
+                Data->TryGetStringField(TEXT("server_address"), Resp.ServerAddress);
+                Data->TryGetStringField(TEXT("target_server_id"), Resp.TargetServerId);
+            }
+            const bool bGood = bOk && !Resp.Ticket.IsEmpty() && !Resp.ServerAddress.IsEmpty();
+            if (WeakThis.IsValid())
+            {
+                if (bGood)
+                {
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("JoinTicketIssued"));
+                    Ev->SetStringField(TEXT("character_id"), CharacterId);
+                    Ev->SetStringField(TEXT("jti"), Resp.Jti);
+                    Ev->SetStringField(TEXT("server_address"), Resp.ServerAddress);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                }
+                else
+                {
+                    WeakThis->LastClientNotice = Err.ToDisplayString();
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), TEXT("JoinTicketRejected"));
+                    Ev->SetStringField(TEXT("character_id"), CharacterId);
+                    Ev->SetStringField(TEXT("code"), Err.Code);
+                    WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+                    WeakThis->OnSessionStateChanged.Broadcast();
+                }
+            }
+            if (Cb) Cb(bGood, Resp, Err);
+        });
+}
+
+bool UU07BackendSubsystem::TravelToServerWithTicket(APlayerController* PC, const FString& ServerAddress, const FString& Ticket)
+{
+    if (!PC || ServerAddress.IsEmpty() || Ticket.IsEmpty()) return false;
+    const FString Url = FString::Printf(TEXT("%s?JoinTicket=%s"), *ServerAddress, *Ticket);
+    auto Ev = MakeShared<FJsonObject>();
+    Ev->SetStringField(TEXT("event"), TEXT("ClientTravelStarted"));
+    Ev->SetStringField(TEXT("server_address"), ServerAddress);
+    EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+    PC->ClientTravel(Url, ETravelType::TRAVEL_Absolute);
+    return true;
+}
+
+// =========================================================================
+// Internal Game Server API (/internal/v1/*) & Authoritative Lease Lifecycle
+// =========================================================================
+
+bool UU07BackendSubsystem::VerifyJoinTicketOffline(const FString& Ticket, FU07JoinTicketPayload& OutPayload, FU07ApiError& OutError) const
+{
+    return AnimeMMORPG::U07::VerifyJoinTicket(
+        Ticket,
+        TicketHmacSecret,
+        ServerInstanceId,
+        CurrentUtcEpochSeconds(),
+        2.0,
+        OutPayload,
+        OutError);
+}
+
+void UU07BackendSubsystem::HandleServerPreLogin(const FString& Options, FString& InOutErrorMessage) const
+{
+    if (!IsServerPersistenceEnabled() || !InOutErrorMessage.IsEmpty()) return;
+
+    const FString Ticket = UGameplayStatics::ParseOption(Options, TEXT("JoinTicket"));
+    FU07JoinTicketPayload Payload;
+    FU07ApiError Err;
+    if (!VerifyJoinTicketOffline(Ticket, Payload, Err))
+    {
+        InOutErrorMessage = Err.ToDisplayString();
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("PreLoginRejected"));
+        Ev->SetStringField(TEXT("code"), Err.Code);
+        EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+    }
+}
+
+bool UU07BackendSubsystem::RegisterServerPendingLogin(APlayerController* PC, const FString& Options)
+{
+    if (!IsServerPersistenceEnabled() || !PC) return false;
+
+    const FString Ticket = UGameplayStatics::ParseOption(Options, TEXT("JoinTicket"));
+    FU07JoinTicketPayload Payload;
+    FU07ApiError Err;
+    if (!VerifyJoinTicketOffline(Ticket, Payload, Err)) return false;
+
+    FU07ServerPlayerSession Session;
+    Session.Ticket = Payload;
+    Session.bPendingHydration = true;
+    Session.bHydrated = false;
+    Session.bReleaseSent = false;
+    ServerSessions.Add(PC, MoveTemp(Session));
+    return true;
+}
+
+bool UU07BackendSubsystem::IsControllerPendingHydration(const AController* Controller) const
+{
+    if (!IsServerPersistenceEnabled() || !Controller) return false;
+    if (const FU07ServerPlayerSession* Found = ServerSessions.Find(const_cast<AController*>(Controller)))
+        return Found->bPendingHydration;
+    return false;
+}
+
+bool UU07BackendSubsystem::HasHydratedSession(const AController* Controller) const
+{
+    if (!Controller) return false;
+    if (const FU07ServerPlayerSession* Found = ServerSessions.Find(const_cast<AController*>(Controller)))
+        return Found->bHydrated;
+    return false;
+}
+
+const FU07ServerPlayerSession* UU07BackendSubsystem::FindServerSession(const AController* Controller) const
+{
+    if (!Controller) return nullptr;
+    return ServerSessions.Find(const_cast<AController*>(Controller));
+}
+
+void UU07BackendSubsystem::BeginServerClaimForPlayer(AU03EncounterGameMode* GameMode, APlayerController* NewPlayer)
+{
+    if (!IsServerPersistenceEnabled() || !GameMode || !NewPlayer) return;
+
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(NewPlayer);
+    if (!Sess)
+    {
+        GameMode->KickU07Player(NewPlayer, TEXT("[ERR_TICKET_INVALID] Thiếu Join Ticket hợp lệ."));
+        return;
+    }
+    Sess->GameMode = GameMode;
+
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("jti"), Sess->Ticket.Jti);
+    Body->SetStringField(TEXT("character_id"), Sess->Ticket.CharacterId);
+    Body->SetStringField(TEXT("account_id"), Sess->Ticket.AccountId);
+    Body->SetStringField(TEXT("session_id"), Sess->Ticket.SessionId);
+    Body->SetNumberField(TEXT("lease_ttl_seconds"), 30);
+
+    const FString CharIdCopy = Sess->Ticket.CharacterId;
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    TWeakObjectPtr<APlayerController> WeakPC(NewPlayer);
+    TWeakObjectPtr<AU03EncounterGameMode> WeakGM(GameMode);
+
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/internal/v1/sessions/claim-character"), Body, false, true,
+        [WeakThis, WeakPC, WeakGM, CharIdCopy](bool bOk, int32 HttpStatus, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            UU07BackendSubsystem* Self = WeakThis.Get();
+
+            FU07LeaseInfo Lease;
+            FU07CharacterSnapshot Snap;
+            bool bValidPayload = false;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* LeaseObj = nullptr;
+                const TSharedPtr<FJsonObject>* CharObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("lease"), LeaseObj) && LeaseObj
+                    && Data->TryGetObjectField(TEXT("character"), CharObj) && CharObj)
+                {
+                    bValidPayload = AnimeMMORPG::U07::LeaseInfoFromJsonObject(*LeaseObj, Lease)
+                        && AnimeMMORPG::U07::CharacterSnapshotFromJsonObject(*CharObj, Snap);
+                }
+            }
+
+            // Player disconnected while claim was in-flight: immediately release acquired lease!
+            if (!WeakPC.IsValid() || !WeakGM.IsValid())
+            {
+                if (bOk && bValidPayload)
+                {
+                    FU07ServerPlayerSession Temp;
+                    Temp.Lease = Lease;
+                    Temp.Snapshot = Snap;
+                    Temp.Ticket.CharacterId = Snap.CharacterId;
+                    Self->SendServerRelease(Temp, TEXT("disconnect_during_claim"));
+                }
+                Self->ServerSessions.Remove(WeakPC);
+                return;
+            }
+
+            APlayerController* PC = WeakPC.Get();
+            AU03EncounterGameMode* GM = WeakGM.Get();
+            FU07ServerPlayerSession* ActiveSess = Self->ServerSessions.Find(PC);
+            if (!ActiveSess)
+            {
+                if (bOk && bValidPayload)
+                {
+                    FU07ServerPlayerSession Temp;
+                    Temp.Lease = Lease;
+                    Temp.Snapshot = Snap;
+                    Temp.Ticket.CharacterId = Snap.CharacterId;
+                    Self->SendServerRelease(Temp, TEXT("session_removed_during_claim"));
+                }
+                return;
+            }
+
+            if (!bOk || !bValidPayload)
+            {
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("ClaimRejected"));
+                Ev->SetStringField(TEXT("character_id"), CharIdCopy);
+                Ev->SetNumberField(TEXT("http_status"), HttpStatus);
+                Ev->SetStringField(TEXT("code"), Err.Code.IsEmpty() ? TEXT("ERR_CLAIM_FAILED") : Err.Code);
+                Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+
+                Self->ServerSessions.Remove(PC);
+                GM->KickU07Player(PC, Err.HasError() ? Err.ToDisplayString() : TEXT("[ERR_CLAIM_FAILED] Không thể nạp phiên nhân vật."));
+                return;
+            }
+
+            ActiveSess->bPendingHydration = false;
+            ActiveSess->bHydrated = true;
+            ActiveSess->Lease = Lease;
+            ActiveSess->Snapshot = Snap;
+            ActiveSess->HighestCommittedBuildRevision = Snap.BuildRevision;
+            ActiveSess->PendingBuildRevision = Snap.BuildRevision;
+
+            GM->CompleteU07PlayerHydration(PC, Snap);
+
+            if (UWorld* World = GM->GetWorld())
+            {
+                TWeakObjectPtr<AController> WeakCtrl(PC);
+                World->GetTimerManager().SetTimer(
+                    ActiveSess->HeartbeatTimer,
+                    FTimerDelegate::CreateUObject(Self, &UU07BackendSubsystem::SendServerHeartbeat, WeakCtrl),
+                    10.0f,
+                    true);
+            }
+
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("ClaimSucceeded"));
+            Ev->SetStringField(TEXT("character_id"), Snap.CharacterId);
+            Ev->SetStringField(TEXT("name"), Snap.Name);
+            Ev->SetNumberField(TEXT("profession"), Snap.Profession);
+            Ev->SetNumberField(TEXT("spec_tag"), Snap.SpecTag);
+            TArray<TSharedPtr<FJsonValue>> Slots;
+            for (uint32 Code : Snap.SlotCodes) Slots.Add(MakeShared<FJsonValueNumber>(static_cast<double>(Code)));
+            Ev->SetArrayField(TEXT("slot_codes"), Slots);
+            Ev->SetNumberField(TEXT("build_revision"), Snap.BuildRevision);
+            Ev->SetNumberField(TEXT("lease_epoch"), Lease.LeaseEpoch);
+            Ev->SetNumberField(TEXT("level"), Snap.Level);
+            Ev->SetNumberField(TEXT("xp"), Snap.XP);
+            Ev->SetNumberField(TEXT("gold"), static_cast<double>(Snap.GetGold()));
+            Ev->SetObjectField(TEXT("appearance"), AnimeMMORPG::U07::AppearanceToJsonObject(Snap.Appearance));
+            Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        });
+}
+
+void UU07BackendSubsystem::SendServerHeartbeat(TWeakObjectPtr<AController> WeakController)
+{
+    if (!IsServerPersistenceEnabled() || !WeakController.IsValid()) return;
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(WeakController.Get());
+    if (!Sess || !Sess->bHydrated || Sess->bReleaseSent) return;
+
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), Sess->Snapshot.CharacterId);
+    Body->SetStringField(TEXT("lease_id"), Sess->Lease.LeaseId);
+    Body->SetNumberField(TEXT("lease_epoch"), Sess->Lease.LeaseEpoch);
+    Body->SetNumberField(TEXT("lease_ttl_seconds"), 30);
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/internal/v1/sessions/heartbeat"), Body, false, true,
+        [WeakThis, WeakController](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            UU07BackendSubsystem* Self = WeakThis.Get();
+            if (!bOk && (Err.Code == TEXT("ERR_LEASE_FENCED") || Err.Code == TEXT("ERR_LEASE_EXPIRED")))
+            {
+                Self->KickForFencedLease(WeakController, Err);
+                return;
+            }
+            if (bOk && Data.IsValid() && WeakController.IsValid())
+            {
+                if (FU07ServerPlayerSession* S = Self->ServerSessions.Find(WeakController.Get()))
+                    Data->TryGetStringField(TEXT("expires_at_utc"), S->Lease.ExpiresAtUtc);
+            }
+        });
+}
+
+void UU07BackendSubsystem::KickForFencedLease(TWeakObjectPtr<AController> WeakController, const FU07ApiError& Err)
+{
+    if (!WeakController.IsValid()) return;
+    AController* Ctrl = WeakController.Get();
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(Ctrl);
+    TWeakObjectPtr<AU03EncounterGameMode> GM = Sess ? Sess->GameMode : nullptr;
+    if (Sess)
+    {
+        if (UWorld* W = Ctrl->GetWorld()) W->GetTimerManager().ClearTimer(Sess->HeartbeatTimer);
+        Sess->bReleaseSent = true;
+    }
+    auto Ev = MakeShared<FJsonObject>();
+    Ev->SetStringField(TEXT("event"), TEXT("LeaseFencedKick"));
+    Ev->SetStringField(TEXT("code"), Err.Code);
+    if (Sess) Ev->SetStringField(TEXT("character_id"), Sess->Snapshot.CharacterId);
+    EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+
+    ServerSessions.Remove(Ctrl);
+    if (GM.IsValid())
+    {
+        if (auto* PC = Cast<APlayerController>(Ctrl))
+            GM->KickU07Player(PC, Err.ToDisplayString());
+    }
+}
+
+void UU07BackendSubsystem::SendServerRelease(const FU07ServerPlayerSession& Session, const FString& Reason)
+{
+    if (!IsServerPersistenceEnabled() || Session.Snapshot.CharacterId.IsEmpty() || !Session.Lease.IsValid()) return;
+
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), Session.Snapshot.CharacterId);
+    Body->SetStringField(TEXT("lease_id"), Session.Lease.LeaseId);
+    Body->SetNumberField(TEXT("lease_epoch"), Session.Lease.LeaseEpoch);
+    Body->SetStringField(TEXT("reason"), Reason);
+
+    const FString CharId = Session.Snapshot.CharacterId;
+    const int32 Epoch = Session.Lease.LeaseEpoch;
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/internal/v1/sessions/release-character"), Body, false, true,
+        [WeakThis, CharId, Epoch, Reason](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("LeaseReleased"));
+            Ev->SetStringField(TEXT("character_id"), CharId);
+            Ev->SetNumberField(TEXT("lease_epoch"), Epoch);
+            Ev->SetStringField(TEXT("reason"), Reason);
+            Ev->SetBoolField(TEXT("ok"), bOk);
+            if (!bOk) Ev->SetStringField(TEXT("code"), Err.Code);
+            WeakThis->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        });
+}
+
+void UU07BackendSubsystem::HandleServerLogout(AController* Exiting)
+{
+    if (!IsServerPersistenceEnabled() || !Exiting) return;
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(Exiting);
+    if (!Sess) return;
+
+    if (UWorld* W = Exiting->GetWorld()) W->GetTimerManager().ClearTimer(Sess->HeartbeatTimer);
+    if (Sess->bHydrated && !Sess->bReleaseSent)
+    {
+        Sess->bReleaseSent = true;
+        SendServerRelease(*Sess, TEXT("logout"));
+    }
+    ServerSessions.Remove(Exiting);
+}
+
+void UU07BackendSubsystem::HandleServerPawnBuildSwitch(
+    APlayerController* PC,
+    AnimeMMORPG::U06::EProfession NewProf,
+    AnimeMMORPG::U06::ESpecTag NewSpec,
+    const TArray<uint32>& SlotCodes)
+{
+    if (!IsServerPersistenceEnabled() || !PC) return;
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(PC);
+    if (!Sess || !Sess->bHydrated || Sess->bReleaseSent) return;
+
+    const int32 NextRev = ++Sess->PendingBuildRevision;
+    FU07TransactionRequest Req;
+    Req.IdempotencyKey = FString::Printf(TEXT("build:%s:rev:%d"), *Sess->Snapshot.CharacterId, NextRev);
+    Req.CharacterId = Sess->Snapshot.CharacterId;
+    Req.LeaseId = Sess->Lease.LeaseId;
+    Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
+    Req.TxType = TEXT("build_switch");
+    Req.Reason = TEXT("safe_zone_build_switch");
+    Req.Operations.Add(FU07TransactionOp::MakeUpdateBuild(
+        static_cast<uint8>(NewProf),
+        static_cast<uint8>(NewSpec),
+        SlotCodes,
+        0));
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    TWeakObjectPtr<APlayerController> WeakPC(PC);
+    CommitServerTransaction(Req,
+        [WeakThis, WeakPC, NewProf, NewSpec, SlotCodes](bool bOk, const FU07TransactionReceipt& Receipt, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            UU07BackendSubsystem* Self = WeakThis.Get();
+            if (!bOk)
+            {
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("BuildPersistFailed"));
+                Ev->SetStringField(TEXT("code"), Err.Code);
+                Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                if (Err.Code == TEXT("ERR_LEASE_FENCED") || Err.Code == TEXT("ERR_LEASE_EXPIRED"))
+                    Self->KickForFencedLease(WeakPC.Get(), Err);
+                return;
+            }
+            if (WeakPC.IsValid())
+            {
+                if (FU07ServerPlayerSession* S = Self->ServerSessions.Find(WeakPC.Get()))
+                {
+                    S->Snapshot.Profession = static_cast<uint8>(NewProf);
+                    S->Snapshot.SpecTag = static_cast<uint8>(NewSpec);
+                    S->Snapshot.SlotCodes = SlotCodes;
+                    S->Snapshot.BuildRevision = Receipt.BuildRevision;
+                    S->Snapshot.StateVersion = Receipt.StateVersion;
+                    S->HighestCommittedBuildRevision = FMath::Max(S->HighestCommittedBuildRevision, Receipt.BuildRevision);
+                    if (auto* Pawn = Cast<AU01Character>(WeakPC->GetPawn()))
+                        Pawn->SetU07CharacterIdentity(S->Snapshot.ToRepIdentity());
+                }
+            }
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("BuildPersisted"));
+            Ev->SetStringField(TEXT("character_id"), Receipt.CharacterId);
+            Ev->SetStringField(TEXT("tx_id"), Receipt.TxId);
+            Ev->SetStringField(TEXT("idempotency_key"), Receipt.IdempotencyKey);
+            Ev->SetNumberField(TEXT("profession"), static_cast<int32>(NewProf));
+            Ev->SetNumberField(TEXT("spec_tag"), static_cast<int32>(NewSpec));
+            Ev->SetNumberField(TEXT("build_revision"), Receipt.BuildRevision);
+            Ev->SetNumberField(TEXT("state_version"), Receipt.StateVersion);
+            Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        });
+}
+
+void UU07BackendSubsystem::CommitServerTransaction(
+    const FU07TransactionRequest& Request,
+    TFunction<void(bool, const FU07TransactionReceipt&, const FU07ApiError&)> Callback)
+{
+    const TSharedRef<FJsonObject> Body = AnimeMMORPG::U07::TransactionRequestToJsonObject(Request);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/internal/v1/transactions/commit"), Body, false, true,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU07TransactionReceipt Receipt;
+            const bool bParsed = bOk && Data.IsValid() && AnimeMMORPG::U07::TransactionReceiptFromJsonObject(Data, Receipt);
+            if (Cb) Cb(bParsed, Receipt, Err);
+        });
+}
+
+void UU07BackendSubsystem::CommitServerRewardGrant(
+    APlayerController* PC,
+    const FString& IdempotencyKey,
+    int64 GoldAmount,
+    const FString& ItemDefId,
+    int32 ItemQty,
+    int64 XpAmount,
+    const FString& Reason,
+    TFunction<void(bool, const FU07TransactionReceipt&, const FU07ApiError&)> Callback,
+    const FString& FaultInjectMode)
+{
+    if (!IsServerPersistenceEnabled() || !PC)
+    {
+        FU07ApiError Err;
+        Err.Code = TEXT("ERR_FORBIDDEN");
+        Err.Message = TEXT("Chỉ Dedicated Server đã bật U07 mới có quyền phát thưởng.");
+        if (Callback) Callback(false, FU07TransactionReceipt{}, Err);
+        return;
+    }
+
+    FU07ServerPlayerSession* Sess = ServerSessions.Find(PC);
+    if (!Sess || !Sess->bHydrated || Sess->bReleaseSent)
+    {
+        FU07ApiError Err;
+        Err.Code = TEXT("ERR_LEASE_FENCED");
+        Err.Message = TEXT("Nhân vật không có phiên hợp lệ trên máy chủ.");
+        if (Callback) Callback(false, FU07TransactionReceipt{}, Err);
+        return;
+    }
+
+    FU07TransactionRequest Req;
+    Req.IdempotencyKey = IdempotencyKey;
+    Req.CharacterId = Sess->Snapshot.CharacterId;
+    Req.LeaseId = Sess->Lease.LeaseId;
+    Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
+    Req.TxType = TEXT("reward_grant");
+    Req.Reason = Reason.IsEmpty() ? TEXT("server_reward_grant") : Reason;
+    if (GoldAmount > 0) Req.Operations.Add(FU07TransactionOp::MakeGrantCurrency(TEXT("gold"), GoldAmount));
+    if (!ItemDefId.IsEmpty() && ItemQty > 0) Req.Operations.Add(FU07TransactionOp::MakeGrantItem(ItemDefId, ItemQty, true, false));
+    if (XpAmount > 0) Req.Operations.Add(FU07TransactionOp::MakeGrantXp(XpAmount));
+
+#if !UE_BUILD_SHIPPING
+    if (FaultInjectMode == TEXT("crash_before_commit"))
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("FaultInjectedBeforeCommit"));
+        Ev->SetStringField(TEXT("character_id"), Req.CharacterId);
+        Ev->SetStringField(TEXT("idempotency_key"), Req.IdempotencyKey);
+        Ev->SetNumberField(TEXT("lease_epoch"), Req.LeaseEpoch);
+        EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        // Deliberately do NOT send HTTP request; external harness (or immediate abnormal exit) simulates server death before commit.
+        return;
+    }
+#endif
+
+    TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+    TWeakObjectPtr<APlayerController> WeakPC(PC);
+    CommitServerTransaction(Req,
+        [WeakThis, WeakPC, FaultInjectMode, Cb = MoveTemp(Callback)](bool bOk, const FU07TransactionReceipt& Receipt, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            UU07BackendSubsystem* Self = WeakThis.Get();
+#if !UE_BUILD_SHIPPING
+            if (bOk && FaultInjectMode == TEXT("crash_after_commit"))
+            {
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("FaultInjectedAfterCommit"));
+                Ev->SetStringField(TEXT("character_id"), Receipt.CharacterId);
+                Ev->SetStringField(TEXT("idempotency_key"), Receipt.IdempotencyKey);
+                Ev->SetStringField(TEXT("tx_id"), Receipt.TxId);
+                Ev->SetBoolField(TEXT("idempotent_replay"), Receipt.bIdempotentReplay);
+                Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                // Deliberately stop BEFORE updating pawn or notifying client so external taskkill simulates crash right after DB COMMIT.
+                return;
+            }
+#endif
+            if (bOk && WeakPC.IsValid())
+            {
+                if (FU07ServerPlayerSession* S = Self->ServerSessions.Find(WeakPC.Get()))
+                {
+                    S->Snapshot.StateVersion = Receipt.StateVersion;
+                    S->Snapshot.BuildRevision = Receipt.BuildRevision;
+                    S->Snapshot.Level = Receipt.Level;
+                    S->Snapshot.XP = Receipt.XP;
+                    S->Snapshot.SkillPointsUnspent = Receipt.SkillPointsUnspent;
+                    S->Snapshot.Wallets = Receipt.Wallets;
+                    if (auto* Pawn = Cast<AU01Character>(WeakPC->GetPawn()))
+                        Pawn->SetU07CharacterIdentity(S->Snapshot.ToRepIdentity());
+                }
+            }
+            else if (!bOk && (Err.Code == TEXT("ERR_LEASE_FENCED") || Err.Code == TEXT("ERR_LEASE_EXPIRED")))
+            {
+                Self->KickForFencedLease(WeakPC.Get(), Err);
+            }
+
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), bOk ? TEXT("RewardCommitted") : TEXT("RewardFailed"));
+            if (bOk)
+            {
+                Ev->SetStringField(TEXT("character_id"), Receipt.CharacterId);
+                Ev->SetStringField(TEXT("tx_id"), Receipt.TxId);
+                Ev->SetStringField(TEXT("idempotency_key"), Receipt.IdempotencyKey);
+                Ev->SetBoolField(TEXT("idempotent_replay"), Receipt.bIdempotentReplay);
+                Ev->SetNumberField(TEXT("gold"), static_cast<double>(Receipt.GetGold()));
+                Ev->SetNumberField(TEXT("level"), Receipt.Level);
+                Ev->SetNumberField(TEXT("xp"), Receipt.XP);
+            }
+            else
+            {
+                Ev->SetStringField(TEXT("code"), Err.Code);
+            }
+            Self->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+            if (Cb) Cb(bOk, Receipt, Err);
+        });
+}
+
+// =========================================================================
+// Non-Shipping Deterministic E2E File Command Driver (-U07NetTestCommands=)
+// =========================================================================
+
+void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
+{
+#if !UE_BUILD_SHIPPING
+    if (NetTestCommandFile.IsEmpty() || !World) return;
+    FString Command;
+    if (!FFileHelper::LoadFileToString(Command, *NetTestCommandFile)) return;
+    Command.TrimStartAndEndInline();
+    if (Command.IsEmpty() || Command == LastNetTestCommand) return;
+    LastNetTestCommand = Command;
+
+    TArray<FString> Args;
+    Command.ParseIntoArrayWS(Args);
+    // Expected format: "<seq> <verb> [args...]"
+    if (Args.Num() < 2) return;
+    const FString Seq = Args[0];
+    const FString Verb = Args[1];
+
+    if (Verb == TEXT("quit"))
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("CommandQuit"));
+        Ev->SetStringField(TEXT("seq"), Seq);
+        EmitStructuredEvent(IsRunningDedicatedServer() ? TEXT("U07_SERVER_EVENT") : TEXT("U07_CLIENT_EVENT"), Ev);
+        FPlatformMisc::RequestExit(false);
+        return;
+    }
+
+    if (IsRunningDedicatedServer() || World->GetNetMode() == NM_DedicatedServer)
+    {
+        if (Verb == TEXT("dump_sessions"))
+        {
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("ServerSessionsDump"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            TArray<TSharedPtr<FJsonValue>> Arr;
+            for (const auto& Pair : ServerSessions)
+            {
+                auto SObj = MakeShared<FJsonObject>();
+                SObj->SetBoolField(TEXT("hydrated"), Pair.Value.bHydrated);
+                SObj->SetBoolField(TEXT("pending"), Pair.Value.bPendingHydration);
+                SObj->SetStringField(TEXT("character_id"), Pair.Value.Snapshot.CharacterId);
+                SObj->SetStringField(TEXT("name"), Pair.Value.Snapshot.Name);
+                SObj->SetNumberField(TEXT("profession"), Pair.Value.Snapshot.Profession);
+                SObj->SetNumberField(TEXT("spec_tag"), Pair.Value.Snapshot.SpecTag);
+                SObj->SetNumberField(TEXT("build_revision"), Pair.Value.Snapshot.BuildRevision);
+                SObj->SetNumberField(TEXT("lease_epoch"), Pair.Value.Lease.LeaseEpoch);
+                SObj->SetNumberField(TEXT("gold"), static_cast<double>(Pair.Value.Snapshot.GetGold()));
+                SObj->SetNumberField(TEXT("level"), Pair.Value.Snapshot.Level);
+                SObj->SetNumberField(TEXT("xp"), Pair.Value.Snapshot.XP);
+                if (Pair.Key.IsValid())
+                {
+                    if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()))
+                    {
+                        SObj->SetBoolField(TEXT("has_pawn"), true);
+                        if (Pawn->Combat)
+                        {
+                            SObj->SetNumberField(TEXT("pawn_prof"), Pawn->Combat->GetU06Loadout().Profession);
+                            SObj->SetNumberField(TEXT("pawn_spec"), Pawn->Combat->GetU06Loadout().Spec);
+                            SObj->SetBoolField(TEXT("pawn_safe_zone"), Pawn->Combat->GetU06Loadout().bInSafeZone);
+                        }
+                    }
+                    else SObj->SetBoolField(TEXT("has_pawn"), false);
+                }
+                Arr.Add(MakeShared<FJsonValueObject>(SObj));
+            }
+            int32 PlayerPawns = 0;
+            for (TActorIterator<AU01Character> It(World); It; ++It)
+                if (!It->IsA<AU03Monster>()) ++PlayerPawns;
+            Ev->SetNumberField(TEXT("player_pawn_count"), PlayerPawns);
+            Ev->SetArrayField(TEXT("sessions"), Arr);
+            EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        }
+        else if (Verb == TEXT("grant_reward") && Args.Num() >= 8)
+        {
+            const FString CharName = Args[2];
+            const FString IdemKey = Args[3];
+            const int64 Gold = FCString::Atoi64(*Args[4]);
+            const FString ItemDef = Args[5];
+            const int32 ItemQty = FCString::Atoi(*Args[6]);
+            const int64 Xp = FCString::Atoi64(*Args[7]);
+            const FString FaultMode = Args.Num() >= 9 ? Args[8] : FString();
+
+            APlayerController* TargetPC = nullptr;
+            for (const auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    TargetPC = Cast<APlayerController>(Pair.Key.Get());
+                    break;
+                }
+            }
+            if (TargetPC)
+            {
+                CommitServerRewardGrant(TargetPC, IdemKey, Gold, ItemDef, ItemQty, Xp, TEXT("u07_reward_probe"), nullptr, FaultMode);
+            }
+            else
+            {
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("RewardTargetNotFound"));
+                Ev->SetStringField(TEXT("seq"), Seq);
+                Ev->SetStringField(TEXT("name"), CharName);
+                EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+            }
+        }
+        return;
+    }
+
+    // Client commands
+    APlayerController* LocalPC = World->GetFirstPlayerController();
+    if (Verb == TEXT("register") && Args.Num() >= 5)
+    {
+        RegisterWithInvite(Args[2], Args[3], Args[4], nullptr);
+    }
+    else if (Verb == TEXT("login") && Args.Num() >= 4)
+    {
+        Login(Args[2], Args[3], nullptr);
+    }
+    else if (Verb == TEXT("list_chars"))
+    {
+        TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+        FetchCharacters([WeakThis, Seq](bool bOk, const TArray<FU07CharacterSnapshot>& List, const FU07ApiError& Err)
+        {
+            if (!WeakThis.IsValid()) return;
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("CharactersListed"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            Ev->SetBoolField(TEXT("ok"), bOk);
+            Ev->SetNumberField(TEXT("count"), List.Num());
+            if (!bOk) Ev->SetStringField(TEXT("code"), Err.Code);
+            WeakThis->EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+        });
+    }
+    else if (Verb == TEXT("create_char") && Args.Num() >= 4)
+    {
+        FU07AppearanceSpec App;
+        if (Args.Num() >= 8)
+        {
+            App.BodyPreset = FCString::Atoi(*Args[4]);
+            App.PrimaryTintId = FCString::Atoi(*Args[5]);
+            App.AccentTintId = FCString::Atoi(*Args[6]);
+            App.HairPreset = FCString::Atoi(*Args[7]);
+        }
+        const auto Prof = static_cast<AnimeMMORPG::U06::EProfession>(FCString::Atoi(*Args[3]));
+        CreateCharacter(Args[2], Prof, App, nullptr);
+    }
+    else if (Verb == TEXT("join") && Args.Num() >= 3)
+    {
+        const FString TargetName = Args[2];
+        const FString SrvId = Args.Num() >= 4 ? Args[3] : TargetServerId;
+        FString FoundCharId;
+        for (const auto& C : CachedCharacters)
+            if (C.Name.Equals(TargetName, ESearchCase::IgnoreCase) || C.CharacterId == TargetName) { FoundCharId = C.CharacterId; break; }
+        if (FoundCharId.IsEmpty())
+        {
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("JoinCharacterNotFound"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            Ev->SetStringField(TEXT("query"), TargetName);
+            EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+            return;
+        }
+        TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+        TWeakObjectPtr<APlayerController> WeakPC(LocalPC);
+        RequestJoinTicket(FoundCharId, SrvId,
+            [WeakThis, WeakPC](bool bOk, const FU07JoinTicketResponse& Resp, const FU07ApiError&)
+            {
+                if (bOk && WeakThis.IsValid() && WeakPC.IsValid())
+                    WeakThis->TravelToServerWithTicket(WeakPC.Get(), Resp.ServerAddress, Resp.Ticket);
+            });
+    }
+    else if (Verb == TEXT("join_raw") && Args.Num() >= 4 && LocalPC)
+    {
+        TravelToServerWithTicket(LocalPC, Args[2], Args[3]);
+    }
+    else if (Verb == TEXT("switch_build") && Args.Num() >= 12 && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Combat)
+        {
+            const auto Prof = static_cast<AnimeMMORPG::U06::EProfession>(FCString::Atoi(*Args[2]));
+            const auto Spec = static_cast<AnimeMMORPG::U06::ESpecTag>(FCString::Atoi(*Args[3]));
+            TArray<uint32> Slots;
+            for (int32 I = 0; I < 8; ++I) Slots.Add(static_cast<uint32>(FCString::Atoi(*Args[4 + I])));
+            Pawn->Combat->RequestBuildSwitch(Prof, Spec, Slots);
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("ClientBuildSwitchSent"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            Ev->SetNumberField(TEXT("profession"), static_cast<int32>(Prof));
+            Ev->SetNumberField(TEXT("spec_tag"), static_cast<int32>(Spec));
+            EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+        }
+    }
+    else if (Verb == TEXT("disconnect") && LocalPC)
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("ClientDisconnectToBoot"));
+        Ev->SetStringField(TEXT("seq"), Seq);
+        EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+        UGameplayStatics::OpenLevel(World, TEXT("/Game/AnimeMMORPG/Maps/L_Boot"));
+    }
+    else if (Verb == TEXT("logout"))
+    {
+        Logout(nullptr);
+    }
+    else if (Verb == TEXT("dump_state"))
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("ClientStateDump"));
+        Ev->SetStringField(TEXT("seq"), Seq);
+        Ev->SetStringField(TEXT("world"), World->GetMapName());
+        Ev->SetNumberField(TEXT("net_mode"), static_cast<int32>(World->GetNetMode()));
+        Ev->SetBoolField(TEXT("has_account_session"), ActiveSession.IsValid());
+        if (LocalPC)
+        {
+            if (const auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()))
+            {
+                Ev->SetBoolField(TEXT("has_pawn"), true);
+                Ev->SetBoolField(TEXT("has_u07_identity"), Pawn->U07Identity.bHasPersistenceIdentity);
+                Ev->SetStringField(TEXT("character_id"), Pawn->U07Identity.CharacterId);
+                Ev->SetStringField(TEXT("name"), Pawn->U07Identity.CharacterName);
+                Ev->SetNumberField(TEXT("level"), Pawn->U07Identity.Level);
+                Ev->SetNumberField(TEXT("xp"), Pawn->U07Identity.XP);
+                Ev->SetNumberField(TEXT("gold"), static_cast<double>(Pawn->U07Identity.GoldBalance));
+                Ev->SetNumberField(TEXT("build_revision"), Pawn->U07Identity.BuildRevision);
+                Ev->SetObjectField(TEXT("appearance"), AnimeMMORPG::U07::AppearanceToJsonObject(Pawn->U07Identity.Appearance));
+                if (Pawn->Combat)
+                {
+                    const auto& L = Pawn->Combat->GetU06Loadout();
+                    Ev->SetNumberField(TEXT("profession"), L.Profession);
+                    Ev->SetNumberField(TEXT("spec_tag"), L.Spec);
+                    Ev->SetBoolField(TEXT("in_safe_zone"), L.bInSafeZone);
+                    Ev->SetStringField(TEXT("last_notice"), L.LastNotice);
+                    TArray<TSharedPtr<FJsonValue>> Slots;
+                    for (uint32 C : L.SlotCodes) Slots.Add(MakeShared<FJsonValueNumber>(static_cast<double>(C)));
+                    Ev->SetArrayField(TEXT("slot_codes"), Slots);
+                }
+            }
+            else
+            {
+                Ev->SetBoolField(TEXT("has_pawn"), false);
+            }
+        }
+        EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+    }
+#endif
+}
+
+// =========================================================================
+// UU07WorldBridgeSubsystem
+// =========================================================================
+
+void UU07WorldBridgeSubsystem::OnWorldBeginPlay(UWorld& InWorld)
+{
+    Super::OnWorldBeginPlay(InWorld);
+    bTriedAutoOpenOnBoot = false;
+    PollAccumulator = 0.f;
+#if !UE_BUILD_SHIPPING
+    FString CmdFile;
+    bHasTestCommandDriver = FParse::Value(FCommandLine::Get(), TEXT("U07NetTestCommands="), CmdFile) && !CmdFile.IsEmpty();
+#else
+    bHasTestCommandDriver = false;
+#endif
+}
+
+void UU07WorldBridgeSubsystem::Deinitialize()
+{
+    CloseAuthOverlay();
+    Super::Deinitialize();
+}
+
+TStatId UU07WorldBridgeSubsystem::GetStatId() const
+{
+    RETURN_QUICK_DECLARE_CYCLE_STAT(UU07WorldBridgeSubsystem, STATGROUP_Tickables);
+}
+
+bool UU07WorldBridgeSubsystem::IsTickable() const
+{
+    const UWorld* W = GetWorld();
+    if (!W || (W->WorldType != EWorldType::Game && W->WorldType != EWorldType::PIE)) return false;
+    if (bHasTestCommandDriver) return true;
+    if (!bTriedAutoOpenOnBoot && W->GetNetMode() != NM_DedicatedServer && W->GetMapName().EndsWith(TEXT("L_Boot")))
+    {
+        if (const UGameInstance* GI = W->GetGameInstance())
+            if (const UU07BackendSubsystem* Sub = GI->GetSubsystem<UU07BackendSubsystem>())
+                return Sub->ShouldAutoShowAuthFlowOnBoot();
+    }
+    return false;
+}
+
+void UU07WorldBridgeSubsystem::Tick(float DeltaTime)
+{
+    UWorld* W = GetWorld();
+    if (!W) return;
+    UGameInstance* GI = W->GetGameInstance();
+    UU07BackendSubsystem* Sub = GI ? GI->GetSubsystem<UU07BackendSubsystem>() : nullptr;
+    if (!Sub) return;
+
+    if (!bTriedAutoOpenOnBoot && W->GetNetMode() != NM_DedicatedServer && W->GetMapName().EndsWith(TEXT("L_Boot")) && Sub->ShouldAutoShowAuthFlowOnBoot())
+    {
+        if (W->GetFirstPlayerController())
+        {
+            bTriedAutoOpenOnBoot = true;
+            OpenAuthOverlayOnLocalPlayer();
+        }
+    }
+
+    if (bHasTestCommandDriver)
+    {
+        PollAccumulator += DeltaTime;
+        if (PollAccumulator >= 0.1f)
+        {
+            PollAccumulator = 0.f;
+            Sub->PollNetTestCommands(W);
+        }
+    }
+}
+
+void UU07WorldBridgeSubsystem::OpenAuthOverlayOnLocalPlayer()
+{
+    UWorld* W = GetWorld();
+    if (!W || W->GetNetMode() == NM_DedicatedServer) return;
+    APlayerController* PC = W->GetFirstPlayerController();
+    if (!PC || !PC->IsLocalPlayerController()) return;
+
+    if (!AuthWidget)
+        AuthWidget = CreateWidget<UU07AuthFlowWidget>(PC, UU07AuthFlowWidget::StaticClass());
+    if (AuthWidget && !AuthWidget->IsInViewport())
+    {
+        AuthWidget->AddToViewport(50);
+        AuthWidget->RefreshFromSubsystem();
+        FInputModeUIOnly Mode;
+        Mode.SetWidgetToFocus(AuthWidget->TakeWidget());
+        Mode.SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock);
+        PC->SetInputMode(Mode);
+        PC->SetShowMouseCursor(true);
+    }
+}
+
+void UU07WorldBridgeSubsystem::CloseAuthOverlay()
+{
+    if (AuthWidget)
+    {
+        if (AuthWidget->IsInViewport()) AuthWidget->RemoveFromParent();
+        AuthWidget = nullptr;
+    }
+}
+
+bool UU07WorldBridgeSubsystem::IsAuthOverlayOpen() const
+{
+    return AuthWidget && AuthWidget->IsInViewport();
+}

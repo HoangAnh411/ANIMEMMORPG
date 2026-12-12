@@ -224,6 +224,7 @@ TSharedRef<SWidget> UU06SkillScreenWidget::RebuildWidget()
 
 void UU06SkillScreenWidget::SyncFromPawnLoadout()
 {
+    LocalHint.Empty();
     if (const auto* PC = Cast<AU01PlayerController>(GetOwningPlayer()))
     {
         if (const auto* P = Cast<AU01Character>(PC->GetPawn()); P && P->Combat)
@@ -346,13 +347,42 @@ void UU06SkillScreenWidget::RefreshUI()
             const double CombatWait = FMath::Max(0., L.OutOfCombatReadyAt - Now);
             FString ZoneLine;
             if (L.bInActiveMatch) ZoneLine = TEXT("TRẠNG THÁI: ĐANG TRONG HIỆP ĐẤU — Đổi nghề bị khóa cho đến khi kết thúc hiệp.");
-            else if (!L.bInSafeZone) ZoneLine = TEXT("TRẠNG THÁI: NGOÀI KHU AN TOÀN — Hãy di chuyển vào Safe Zone để đổi nghề/bộ kỹ năng.");
+            else if (!L.bInSafeZone) ZoneLine = TEXT("TRẠNG THÁI: NGOÀI KHU AN TOÀN — Hãy lùi về khung [KHU AN TOAN] phía sau (-12m) hoặc mở Escape -> Open regression stations.");
             else if (CombatWait > 0.) ZoneLine = FString::Printf(TEXT("TRẠNG THÁI: KHU AN TOÀN · Chờ hết giao tranh %.1fs nữa mới được đổi."), CombatWait);
             else ZoneLine = TEXT("TRẠNG THÁI: KHU AN TOÀN · Ngoài chiến đấu — SẴN SÀNG ÁP DỤNG ĐỔI NGHỀ / BIẾN THỨC / 8 Ô.");
             SafeZoneStatus->SetText(FText::FromString(ZoneLine));
+            SafeZoneStatus->SetColorAndOpacity(FSlateColor((!L.bInActiveMatch && L.bInSafeZone && CombatWait <= 0.)
+                ? FLinearColor(0.55f, 1.f, 0.65f) : FLinearColor(1.f, 0.72f, 0.40f)));
 
-            FString Notice = L.LastNotice.IsEmpty() ? LocalHint : FString::Printf(TEXT("Phản hồi Server: %s%s"), *L.LastNotice, LocalHint.IsEmpty() ? TEXT("") : *FString::Printf(TEXT(" | %s"), *LocalHint));
-            if (ServerNoticeLabel) ServerNoticeLabel->SetText(FText::FromString(Notice));
+            if (ServerNoticeLabel)
+            {
+                const bool bWaitingRpc = LocalHint.StartsWith(TEXT("Đang gửi"));
+                if (!LocalHint.IsEmpty() && !bWaitingRpc)
+                {
+                    ServerNoticeLabel->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.90f, 0.55f)));
+                    ServerNoticeLabel->SetText(FText::FromString(LocalHint));
+                }
+                else if (L.LastNotice == TEXT("OK"))
+                {
+                    LocalHint.Empty();
+                    ServerNoticeLabel->SetColorAndOpacity(FSlateColor(FLinearColor(0.45f, 1.f, 0.55f)));
+                    ServerNoticeLabel->SetText(FText::FromString(FString::Printf(
+                        TEXT("ĐỔI THÀNH CÔNG: %s — %s (nhấn K để đóng và sử dụng ngay!)"),
+                        *FSkillTooltipFormatter::ProfessionDisplayName(static_cast<EProfession>(L.Profession)),
+                        *FSkillTooltipFormatter::SpecDisplayName(static_cast<EProfession>(L.Profession), static_cast<ESpecTag>(L.Spec)))));
+                }
+                else if (!L.LastNotice.IsEmpty())
+                {
+                    LocalHint.Empty();
+                    ServerNoticeLabel->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.45f, 0.35f)));
+                    ServerNoticeLabel->SetText(FText::FromString(FString::Printf(TEXT("SERVER TỪ CHỐI: %s"), *L.LastNotice)));
+                }
+                else
+                {
+                    ServerNoticeLabel->SetColorAndOpacity(FSlateColor(FLinearColor(1.f, 0.85f, 0.55f)));
+                    ServerNoticeLabel->SetText(FText::FromString(LocalHint));
+                }
+            }
         }
     }
 
@@ -501,8 +531,9 @@ void UU06SkillScreenWidget::ApplyBuildClicked()
     {
         if (auto* P = Cast<AU01Character>(PC->GetPawn()); P && P->Combat)
         {
+            LocalHint = TEXT("Đang gửi yêu cầu đổi bộ kỹ năng lên máy chủ...");
             P->Combat->RequestBuildSwitch(DraftProfession, DraftSpec, DraftSlots);
-            LocalHint = TEXT("Đã gửi yêu cầu đổi bộ kỹ năng lên máy chủ...");
+            if (P->HasAuthority()) LocalHint.Empty();
         }
     }
     RefreshUI();

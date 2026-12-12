@@ -163,6 +163,7 @@ public:
     const FSkillMotionState& SkillMotion() const { return SkillMotionState; }
     bool IsAiming() const { return bAiming; }
     bool SwitchBuildClean(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, double T, FString& OutReason);
+    bool HydrateLoadoutFromPersistence(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, uint64 PersistedRevision, double T, FString& OutReason);
     TArray<U06::FEffectSpec> ConsumePendingCastSelfEffects() { auto Copy = MoveTemp(PendingCastSelfEffects); PendingCastSelfEffects.Empty(); return Copy; }
 private:
     void Start(EAction Id, double T, double Yaw);

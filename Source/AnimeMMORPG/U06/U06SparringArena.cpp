@@ -241,8 +241,9 @@ void AU06SparringArena::RegisterFighter(AU01Character* Pawn)
         Pawn->Combat->SetSafeZoneAuthority(Snapshot.State != uint8(EU06SparringState::Active));
         Pawn->Combat->SetInActiveMatchAuthority(Snapshot.State == uint8(EU06SparringState::Active));
         Pawn->Combat->ClearCombatTimerForStaging();
-        // Default FighterB to Co Xa so 2-player Sparring opens immediately as Kiem Vu vs Co Xa.
-        if (bIsSecond && Snapshot.State == uint8(EU06SparringState::Staging))
+        // Default FighterB to Co Xa so 2-player Sparring opens immediately as Kiem Vu vs Co Xa
+        // (unless the pawn was hydrated from authoritative U07 persistence).
+        if (bIsSecond && Snapshot.State == uint8(EU06SparringState::Staging) && !Pawn->U07Identity.bHasPersistenceIdentity)
         {
             FString Reason;
             Pawn->Combat->ApplyBuildSwitchClean(

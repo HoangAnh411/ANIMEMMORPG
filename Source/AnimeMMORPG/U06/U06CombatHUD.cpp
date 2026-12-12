@@ -64,9 +64,20 @@ void DrawU06CombatHUD(AHUD* Hud, UCanvas* Canvas, const AU01PlayerController* PC
     const float TopX = FMath::Max(20.f, W - TopW - 20.f);
     const float TopY = 18.f;
     const AU06SparringArena* Arena = AU06SparringArena::GetActive(PC->GetWorld());
-    const float TopH = Arena ? 126.f : 86.f;
+    const bool bHasU07 = Pawn->U07Identity.bHasPersistenceIdentity;
+    const float TopH = (Arena ? 126.f : 86.f) + (bHasU07 ? 24.f : 0.f);
     Hud->DrawRect(PanelBg, TopX, TopY, TopW, TopH);
     DrawBoxOutline(Hud, TopX, TopY, TopW, TopH, BorderCol, 1.5f);
+
+    float TextY = TopY + 8.f;
+    if (bHasU07)
+    {
+        Hud->DrawText(FString::Printf(TEXT("%s | Lv.%d (XP %d) | Gold %lld | DB Rev #%d"),
+            *Pawn->U07Identity.CharacterName, Pawn->U07Identity.Level, Pawn->U07Identity.XP,
+            Pawn->U07Identity.GoldBalance, Pawn->U07Identity.BuildRevision),
+            FLinearColor(0.65f, 1.f, 0.78f), TopX + 10.f, TextY, nullptr, 0.95f);
+        TextY += 22.f;
+    }
 
     const FString KKey = PC->GetExtendedPreferences().Keys.IsValidIndex(SkillScreen)
         ? PC->GetExtendedPreferences().Keys[SkillScreen].GetDisplayName().ToString() : TEXT("K");
@@ -74,7 +85,7 @@ void DrawU06CombatHUD(AHUD* Hud, UCanvas* Canvas, const AU01PlayerController* PC
         Prof == EProfession::CoXa ? TEXT("CO XA") : TEXT("KIEM VU"),
         Spec == ESpecTag::Base ? TEXT("Goc") : (Spec == ESpecTag::SpecA ? TEXT("Bien Thuc A") : TEXT("Bien Thuc B")),
         Rule == ERuleSet::PvP ? TEXT("PvP") : TEXT("PvE")),
-        FLinearColor(0.90f, 0.97f, 1.f), TopX + 10.f, TopY + 8.f, nullptr, 1.05f);
+        FLinearColor(0.90f, 0.97f, 1.f), TopX + 10.f, TextY, nullptr, 1.05f);
 
     const double CombatWait = FMath::Max(0., L.OutOfCombatReadyAt - Now);
     FString ZoneLine;
@@ -83,13 +94,13 @@ void DrawU06CombatHUD(AHUD* Hud, UCanvas* Canvas, const AU01PlayerController* PC
     else if (!L.bInSafeZone) { ZoneLine = FString::Printf(TEXT("Ngoai Khu An Toan | [%s] Xem Ky nang & Tooltip"), *KKey); ZoneCol = FLinearColor(0.95f, 0.85f, 0.55f); }
     else if (CombatWait > 0.) { ZoneLine = FString::Printf(TEXT("Khu An Toan | Cho het giao tranh %.1fs | [%s]"), CombatWait, *KKey); ZoneCol = FLinearColor(1.f, 0.80f, 0.45f); }
     else { ZoneLine = FString::Printf(TEXT("[KHU AN TOAN] San sang doi nghe | Nhan [%s]"), *KKey); }
-    Hud->DrawText(ZoneLine, ZoneCol, TopX + 10.f, TopY + 30.f, nullptr, 0.95f);
+    Hud->DrawText(ZoneLine, ZoneCol, TopX + 10.f, TextY + 22.f, nullptr, 0.95f);
 
     if (!L.LastNotice.IsEmpty() && L.LastNotice != TEXT("OK"))
-        Hud->DrawText(FString::Printf(TEXT("Server: %s"), *L.LastNotice.Left(54)), FLinearColor(1.f, 0.78f, 0.45f), TopX + 10.f, TopY + 52.f, nullptr, 0.90f);
+        Hud->DrawText(FString::Printf(TEXT("Server: %s"), *L.LastNotice.Left(54)), FLinearColor(1.f, 0.78f, 0.45f), TopX + 10.f, TextY + 44.f, nullptr, 0.90f);
     else
         Hud->DrawText(FString::Printf(TEXT("Loadout rev #%llu | %s"), L.LoadoutRevision, L.bHasParry ? TEXT("Co Do & Parry") : TEXT("0 Do / 0 Parry (Ngam RMB + Nap C)")),
-            FLinearColor(0.75f, 0.82f, 0.90f), TopX + 10.f, TopY + 52.f, nullptr, 0.88f);
+            FLinearColor(0.75f, 0.82f, 0.90f), TopX + 10.f, TextY + 44.f, nullptr, 0.88f);
 
     if (Arena)
     {
@@ -98,11 +109,11 @@ void DrawU06CombatHUD(AHUD* Hud, UCanvas* Canvas, const AU01PlayerController* PC
         const int32 HPB = (S.FighterB && S.FighterB->Vital) ? S.FighterB->Vital->GetSnapshot().HP : -1;
         const TCHAR* StStr = S.State == 0 ? TEXT("STAGING") : S.State == 1 ? TEXT("1v1 ACTIVE") : TEXT("FINISHED");
         Hud->DrawText(FString::Printf(TEXT("SPARRING #%u [%s] | A:%d HP vs B:%d HP"), S.RoundNumber, StStr, HPA, HPB),
-            FLinearColor(1.f, 0.92f, 0.55f), TopX + 10.f, TopY + 76.f, nullptr, 0.95f);
+            FLinearColor(1.f, 0.92f, 0.55f), TopX + 10.f, TextY + 68.f, nullptr, 0.95f);
         if (!S.WinnerLabel.IsEmpty())
-            Hud->DrawText(FString::Printf(TEXT("THANG: %s"), *S.WinnerLabel), FLinearColor(0.55f, 1.f, 0.65f), TopX + 10.f, TopY + 98.f, nullptr, 0.95f);
+            Hud->DrawText(FString::Printf(TEXT("THANG: %s"), *S.WinnerLabel), FLinearColor(0.55f, 1.f, 0.65f), TopX + 10.f, TextY + 90.f, nullptr, 0.95f);
         else
-            Hud->DrawText(S.StatusNotice.Left(56), FLinearColor(0.85f, 0.90f, 0.96f), TopX + 10.f, TopY + 98.f, nullptr, 0.85f);
+            Hud->DrawText(S.StatusNotice.Left(56), FLinearColor(0.85f, 0.90f, 0.96f), TopX + 10.f, TextY + 90.f, nullptr, 0.85f);
     }
 
     // 2. Center Reticle for Co Xa (tightens on RMB Aim, double-frame on AimSteady — non-color-only cue)

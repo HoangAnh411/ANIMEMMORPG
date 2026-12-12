@@ -137,6 +137,7 @@ struct FU06RepResourceState
 
 DECLARE_MULTICAST_DELEGATE_TwoParams(FU02ActiveIntervalDelegate, const AnimeMMORPG::U02::FActionId&, const AnimeMMORPG::U02::FActiveSlice&);
 DECLARE_DELEGATE_OneParam(FU02BeforeActionMutation, double);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FU06BuildSwitchCommittedDelegate, AnimeMMORPG::U06::EProfession, AnimeMMORPG::U06::ESpecTag, const TArray<uint32>&);
 
 // Server-owned action adapter only. D will subscribe the world collector; no hit/damage here.
 UCLASS(ClassGroup=(Combat))
@@ -164,7 +165,9 @@ public:
     void ClearCombatTimerForStaging();
     void SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet);
     bool ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots, double Now, FString& OutReason);
+    bool HydrateLoadoutFromPersistence(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, uint64 PersistedRevision, double Now, FString& OutReason);
     void RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes);
+    FU06BuildSwitchCommittedDelegate OnBuildSwitchCommitted;
     const FU06RepLoadout& GetU06Loadout() const { return RepLoadout; }
     const FU06RepResourceState& GetU06ResourceState() const { return RepResource; }
     void Landed();

@@ -22,7 +22,7 @@ public class AnimeMMORPG : ModuleRules
 			"Slate"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "ApplicationCore", "Json", "AnimGraphRuntime", "RenderCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "SlateCore", "ApplicationCore", "Json", "HTTP", "AnimGraphRuntime", "RenderCore" });
 		if (Target.bBuildEditor)
 		{
 			PrivateDependencyModuleNames.AddRange(new string[] { "UnrealEd", "AnimGraph", "BlueprintGraph", "AssetTools", "AssetRegistry", "ControlRig" });

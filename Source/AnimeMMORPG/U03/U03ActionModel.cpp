@@ -357,6 +357,48 @@ bool FTimelineModel::SwitchBuildClean(U06::EProfession NewProf,U06::ESpecTag New
     AmmoState.Configure(LoadoutState.Capabilities);
     return true;
 }
+bool FTimelineModel::HydrateLoadoutFromPersistence(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, uint64 PersistedRevision, double T, FString& OutReason)
+{
+    if (bBarrierOpen || bAdvancing || !FMath::IsFinite(T))
+    {
+        OutReason = TEXT("Không thể nạp bộ kỹ năng khi timeline đang xử lý.");
+        return false;
+    }
+    if (NewProf != U06::EProfession::KiemVu && NewProf != U06::EProfession::CoXa)
+    {
+        OutReason = TEXT("Nghề nhân vật không hợp lệ cho người chơi.");
+        return false;
+    }
+    if (NewSpec != U06::ESpecTag::Base && NewSpec != U06::ESpecTag::SpecA && NewSpec != U06::ESpecTag::SpecB)
+    {
+        OutReason = TEXT("Biến Thức không hợp lệ.");
+        return false;
+    }
+    const auto Pool = SkillRegistry.AllowedPool(NewProf, NewSpec);
+    if (!U06::FLoadoutState::ValidateSlots(NewSlots, Pool, OutReason))
+        return false;
+
+    LoadoutState.Profession = NewProf;
+    LoadoutState.Spec = NewSpec;
+    LoadoutState.Capabilities = U06::FClassCapabilities::ForProfession(NewProf, NewSpec);
+    for (int32 I = 0; I < U06::FLoadoutState::SlotCount; ++I)
+        LoadoutState.Slots[I] = NewSlots[I];
+    LoadoutState.LoadoutRevision = FMath::Max<uint64>(1, PersistedRevision);
+
+    Action.Reset(); Pending.Reset(); PendingDodge.Reset(); NextCombo = EAction::Attack1; GraceEnd = 0;
+    FeintState = FFeintState();
+    DefenseState = FDefenseState(); DefenseState.Last = T; DefenseState.FreeSince = T;
+    DodgeState = FDodgeState();
+    SkillMotionState = FSkillMotionState();
+    bAiming = false; AimStartSeconds = 0.;
+    Resource.ResetAt(T);
+    CooldownBook.Reset();
+    EffectContainer.ClearAll();
+    PendingCastSelfEffects.Empty();
+    AmmoState.Configure(LoadoutState.Capabilities);
+    OutReason.Empty();
+    return true;
+}
 bool FTimelineModel::CancelCurrent(ECutoff Reason, bool Valid)
 {
     if (!bResolvingEvent) return false;

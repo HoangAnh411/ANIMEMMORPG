@@ -103,11 +103,14 @@ void AU01PlayerController::BeginPlay()
         for (TActorIterator<AU06SafeZoneVolume> It(GetWorld()); It; ++It) { bHasZone = true; break; }
         if (!bHasZone)
         {
-            const FVector Center = GetPawn() ? GetPawn()->GetActorLocation() : FVector(0., 0., 98.15);
             FActorSpawnParameters Params;
             Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-            if (auto* Z = GetWorld()->SpawnActor<AU06SafeZoneVolume>(AU06SafeZoneVolume::StaticClass(), FTransform(Center), Params))
-                Z->ConfigureZone(FVector(350., 350., 220.), TEXT("[ KHU AN TOAN - SAFE ZONE | NHAN K ]"));
+            // Safe Zone #1: Runway / Regression lab origin (0, 0, 98.15).
+            if (auto* Z0 = GetWorld()->SpawnActor<AU06SafeZoneVolume>(AU06SafeZoneVolume::StaticClass(), FTransform(FVector(0., 0., 98.15)), Params))
+                Z0->ConfigureZone(FVector(350., 350., 220.), TEXT("[ KHU AN TOAN - SAFE ZONE | NHAN K ]"));
+            // Safe Zone #2: Station A staging corner (-12 m behind spawn, 17 m from monster > 15 m leash).
+            if (auto* Z1 = GetWorld()->SpawnActor<AU06SafeZoneVolume>(AU06SafeZoneVolume::StaticClass(), FTransform(FVector(13800., 0., 98.15)), Params))
+                Z1->ConfigureZone(FVector(350., 350., 220.), TEXT("[ KHU AN TOAN - SAFE ZONE | NHAN K ]"));
         }
     }
     if (FSlateApplication::IsInitialized())

@@ -4,6 +4,7 @@
 #include "GameFramework/Character.h"
 #include "GameFramework/CharacterMovementComponent.h"
 #include "U01MotorPolicy.h"
+#include "U07/U07PersistenceTypes.h"
 #include "U01Character.generated.h"
 
 class UCameraComponent;
@@ -122,6 +123,10 @@ public:
     virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& Out) const override;
     UPROPERTY(Replicated) FGuid NetworkPawnId;
     UPROPERTY(Replicated) bool bNetSprinting=false;
+    UPROPERTY(ReplicatedUsing=OnRep_U07Identity) FU07RepCharacterIdentity U07Identity;
+    UFUNCTION() void OnRep_U07Identity();
+    void SetU07CharacterIdentity(const FU07RepCharacterIdentity& InIdentity);
+    void ApplyU07AppearanceVisuals();
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U02") TObjectPtr<UU02CombatComponent> Combat;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U02") TObjectPtr<UU02VitalComponent> Vital;
     virtual void Jump() override;
@@ -155,6 +160,11 @@ public:
     TObjectPtr<UStaticMeshComponent> RifleBody;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U01|Blockout")
     TObjectPtr<UStaticMeshComponent> RifleBarrel;
+    // Cosmetic-only U07 temporary appearance blockout accents (NoCollision, 0 stat/hurtbox impact).
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U07|Cosmetic")
+    TObjectPtr<UStaticMeshComponent> U07CosmeticHairAccent;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U07|Cosmetic")
+    TObjectPtr<UStaticMeshComponent> U07CosmeticBodyAccent;
 
     FVector CameraPivot = FVector::ZeroVector;
     FVector DesiredCamera = FVector::ZeroVector;

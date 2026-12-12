@@ -89,7 +89,7 @@ void UU02CombatComponent::BeginPlay()
 void UU02CombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     if(GetWorld())if(auto* W=GetWorld()->GetSubsystem<UU02CollisionWorld>())W->UnregisterCombat(this);
-    OnActiveInterval.Clear();BeforeActionMutation.Unbind();Super::EndPlay(Reason);
+    OnActiveInterval.Clear();BeforeActionMutation.Unbind();OnBuildSwitchCommitted.Clear();Super::EndPlay(Reason);
 }
 void UU02CombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(UU02CombatComponent,Snapshot);DOREPLIFETIME(UU02CombatComponent,RepLoadout);DOREPLIFETIME(UU02CombatComponent,RepResource);DOREPLIFETIME_CONDITION(UU02CombatComponent,OwnerAdmission,COND_OwnerOnly);}
@@ -182,6 +182,32 @@ bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession Ne
     Publish(Now,true);
     return true;
 }
+bool UU02CombatComponent::HydrateLoadoutFromPersistence(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, uint64 PersistedRevision, double Now, FString& OutReason)
+{
+    if (!Model || !Character() || !Character()->HasAuthority())
+    {
+        OutReason = TEXT("Chỉ máy chủ mới có quyền nạp bộ kỹ năng từ lưu trữ.");
+        return false;
+    }
+    TArray<AnimeMMORPG::U06::FSkillId> NewSlots;
+    NewSlots.Reserve(SlotCodes.Num());
+    for (uint32 Code : SlotCodes)
+    {
+        if (const auto* Def = Model->Registry().FindByCode(Code)) NewSlots.Add(Def->Id);
+        else NewSlots.Add(AnimeMMORPG::U06::FSkillId{});
+    }
+    auto* W = GetWorld()->GetSubsystem<UU02CollisionWorld>();
+    if (W) W->DrainAt(Now);
+    if (!Model->HydrateLoadoutFromPersistence(NewProf, NewSpec, NewSlots, PersistedRevision, Now, OutReason))
+        return false;
+    QueuedIntents.Empty(); QueuedAim.Empty();
+    if (Character()->Vital) Character()->Vital->ClearShieldsForBuildSwitch(Now);
+    if (W) W->RevokeAllForBuildSwitch(Model->GetLife().Pawn, Now);
+    Snapshot.ActionSequence = 0; Snapshot.Phase = uint8(EPhase::Idle); Snapshot.bLocked = false;
+    RepLoadout.LastNotice = TEXT("OK");
+    Publish(Now, true);
+    return true;
+}
 void UU02CombatComponent::RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf,AnimeMMORPG::U06::ESpecTag NewSpec,const TArray<uint32>& SlotCodes)
 {
     if(!Character())return;
@@ -199,9 +225,19 @@ void UU02CombatComponent::ServerRequestBuildSwitch_Implementation(uint8 NewProf,
         else NewSlots.Add(AnimeMMORPG::U06::FSkillId{});
     }
     FString Notice;
-    const bool Ok=ApplyBuildSwitchClean(static_cast<AnimeMMORPG::U06::EProfession>(NewProf),static_cast<AnimeMMORPG::U06::ESpecTag>(NewSpec),NewSlots,GetWorld()->GetTimeSeconds(),Notice);
+    const auto TargetProf = static_cast<AnimeMMORPG::U06::EProfession>(NewProf);
+    const auto TargetSpec = static_cast<AnimeMMORPG::U06::ESpecTag>(NewSpec);
+    const bool Ok=ApplyBuildSwitchClean(TargetProf,TargetSpec,NewSlots,GetWorld()->GetTimeSeconds(),Notice);
     RepLoadout.LastNotice=Ok?TEXT("OK"):Notice;
     Character()->ForceNetUpdate();
+    if(Ok)
+    {
+        TArray<uint32> CommittedCodes;
+        CommittedCodes.Reserve(AnimeMMORPG::U06::FLoadoutState::SlotCount);
+        for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount;++I)
+            CommittedCodes.Add(Model->Loadout().Slots[I].Code);
+        OnBuildSwitchCommitted.Broadcast(TargetProf,TargetSpec,CommittedCodes);
+    }
 }
 void UU02CombatComponent::ServerAttack_Implementation(uint64 Sequence,double Local,double Yaw,FGuid Pawn,uint64 Life)
 {ReceiveIntent(AnimeMMORPG::U03::ECommand::Attack,Sequence,Local,Yaw,Pawn,Life);}

@@ -97,4 +97,5 @@ void AU01Character::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLif
     Super::GetLifetimeReplicatedProps(OutLifetimeProps);
     DOREPLIFETIME(AU01Character,NetworkPawnId);
     DOREPLIFETIME_CONDITION(AU01Character,bNetSprinting,COND_SimulatedOnly);
+    DOREPLIFETIME(AU01Character,U07Identity);
 }
