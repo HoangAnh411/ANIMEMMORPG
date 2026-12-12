@@ -172,17 +172,17 @@ Cổng: hai client thống nhất HP/chết, không nhân đôi hit; RTT 120 ms 
 
 Phụ thuộc: U05.
 
-Trước U06.01, review cách quản lý action/ability/effect đã có với nhu cầu hai nghề. Chỉ đổi kiến trúc/GAS khi thử nghiệm nhỏ chứng minh lợi ích, có chi phí chuyển đổi và hồi quy U02–U05; không tự thay framework rồi sản xuất kỹ năng hàng loạt.
+**Trạng thái hiện hành: U06 ĐÃ KHÉP TRÊN `origin/main` (2026-12-12)** trên source kiểm chứng `fe69ca519e53768c2eb20e4cb709fafccc249ecc` (`164/164` Automation PASS gồm `146/146` U00–U05, Package Win64 `48` tệp + `3/3` Smoke PASS, `RTTMatrix-4` `3/3` PASS ở RTT `43/71/117 ms`, `SparringNet-3` `6/6` đồng thuận 3 vai trò) theo các quyết định **Q1–Q6**, **D1** (giữ Zero Rewind) và **D6** (bàn giao `PlaytestKit` chạy tay thật RTT `~120 ms`, ghi minh bạch `0` phiên phím vật lý chạy tự động). **U07 chưa bắt đầu** (bước tiếp theo là chốt ranh giới game server, xác thực và lưu dữ liệu trước `U07.01`). [Quyết định U06](U06/DECISIONS.md) · [Hồ sơ khép U06](U06/CLOSURE.md)
 
-- [ ] U06.01 Dữ liệu kỹ năng, tài nguyên, hiệu ứng, vùng đánh và quyền hủy.
-- [ ] U06.02 Thiết kế 10 kỹ năng mỗi nghề, chọn tám ô.
-- [ ] U06.03 Hai Biến Thức mỗi nghề; mỗi hướng thay ít nhất hai kỹ năng với đánh đổi rõ.
-- [ ] U06.04 Kiếm Vũ: áp sát, áp lực, phản công và thoát vị trí bất lợi.
-- [ ] U06.05 Cơ Xạ: bắn, đạn/nạp đạn, cơ động, bẫy và kiểm soát đường đi.
-- [ ] U06.06 Bộ kỹ năng, tooltip, màn hình nghề và đổi nghề tại thành phố.
-- [ ] U06.07 Ghi rõ điều chỉnh PvE/PvP nếu khác; không sửa ngầm theo chế độ.
+- [x] U06.01 Dữ liệu kỹ năng, tài nguyên, hiệu ứng, vùng đánh và quyền hủy — Đạt theo **Q1–Q2** (`U06-A0`, `U06-A1` `8816676`, `155/155` Automation PASS, `0` plugin mới). [REPORT-A1](U06/REPORT-A1.md)
+- [x] U06.02 Thiết kế 10 kỹ năng mỗi nghề, chọn tám ô — Đạt (`10` kỹ năng gốc Kiếm Vũ + `10` kỹ năng gốc Cơ Xạ + `CX_BanThuong`, chọn `8` ô không trùng `Q, E, R, F, 1–4`, bản làm việc tạm thời data-driven theo **Q4**). [SKILLS_SPEC](U06/SKILLS_SPEC.md)
+- [x] U06.03 Hai Biến Thức mỗi nghề; mỗi hướng thay ít nhất hai kỹ năng với đánh đổi rõ — Đạt (`Kiếm Vũ`: Phản Công / Truy Kích; `Cơ Xạ`: Cơ Động / Bẫy; mỗi hướng thay đúng 2 kỹ năng có đánh đổi rõ). [Hồ sơ khép U06](U06/CLOSURE.md)
+- [x] U06.04 Kiếm Vũ: áp sát, áp lực, phản công và thoát vị trí bất lợi — Đạt (`U06-B` `5edeb39`, `158/158` PASS, Package + `3/3` Smoke + `Network-2` `6/6` đồng thuận 3 vai trò). [REPORT-B](U06/REPORT-B.md)
+- [x] U06.05 Cơ Xạ: bắn, đạn/nạp đạn, cơ động, bẫy và kiểm soát đường đi — Đạt theo **Q3 & D1** (`U06-C` `d26fa69`, `161/161` PASS, `RTTMatrix-4` `3/3` PASS ở RTT `43/71/117 ms`, khóa cứng `0` Guard / `0` Parry). [REPORT-C](U06/REPORT-C.md)
+- [x] U06.06 Bộ kỹ năng, tooltip, màn hình nghề và đổi nghề tại Safe Zone — Đạt theo **Q5–Q6** (`U06-D` `fe69ca5`, `164/164` PASS, `U06TooltipFormatter` 100% từ dữ liệu authority, màn hình `[K]`, HUD theo nghề, `ClassSwitchZeroLeak` `0` rò rỉ, `SparringNet-3` `6/6` PASS). [REPORT-D](U06/REPORT-D.md)
+- [x] U06.07 Ghi rõ điều chỉnh PvE/PvP nếu khác; không sửa ngầm theo chế độ — Đạt (`FPvPOverride` tường minh trên 29/29 định nghĩa, hiển thị mục `Điều chỉnh PvP` / `PvE = PvP` trên Tooltip và kiểm chứng trực tuyến PvE `115/125` vs PvP `100/105` trên `SparringNet-3`). [Hồ sơ khép U06](U06/CLOSURE.md)
 
-Cổng: hai nghề có cách đối phó lẫn nhau; đổi build không để sót skill/buff; mỗi lựa chọn công cụ có chi phí ô kỹ năng hoặc đánh đổi.
+Cổng: hai nghề có cách đối phó lẫn nhau; đổi build không để sót skill/buff; mỗi lựa chọn công cụ có chi phí ô kỹ năng hoặc đánh đổi. **ĐẠT** (bảo lưu phiên bấm phím vật lý `LLKHF_INJECTED = 0` qua `PlaytestKit` cho playtest người thật / U10).
 
 ### U07 — Tài khoản và lưu dữ liệu
 
