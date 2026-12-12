@@ -1,5 +1,6 @@
 #include "U02VitalComponent.h"
 #include "U03/U03Encounter.h"
+#include "U06/U06SparringArena.h"
 #include "U02LabDummy.h"
 #include "U02CombatComponent.h"
 #include "U02CollisionWorld.h"
@@ -39,6 +40,7 @@ FDamageResult UU02VitalComponent::ApplyResolvedModified(const FHitCandidate& Hit
         GetWorld()->GetSubsystem<UU02CollisionWorld>()->MarkDead(Hit.Id.Target);
         if(auto* C=Cast<AU01Character>(GetOwner()))C->Combat->HandleDefeat(Hit.TimestampSeconds);
         if(auto* E=AU03Encounter::ForSubject(GetOwner()))E->ConfirmDefeat(GetOwner(),Hit.TimestampSeconds);
+        if(auto* S=AU06SparringArena::ForSubject(GetOwner()))S->ConfirmDefeat(GetOwner(),Hit.TimestampSeconds);
     }
     if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
     Publish(Hit.TimestampSeconds);return R;
@@ -55,6 +57,7 @@ FDamageResult UU02VitalComponent::ApplyResolvedDoT(double Raw,double Attack,doub
         GetWorld()->GetSubsystem<UU02CollisionWorld>()->MarkDead(Life);
         if(auto* C=Cast<AU01Character>(GetOwner()))C->Combat->HandleDefeat(Now);
         if(auto* E=AU03Encounter::ForSubject(GetOwner()))E->ConfirmDefeat(GetOwner(),Now);
+        if(auto* S=AU06SparringArena::ForSubject(GetOwner()))S->ConfirmDefeat(GetOwner(),Now);
     }
     if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
     Publish(Now);return R;

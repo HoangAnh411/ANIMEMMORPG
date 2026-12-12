@@ -1,6 +1,8 @@
 #include "U03Encounter.h"
 #include "U03TelegraphComponent.h"
 #include "U03MonsterStateComponent.h"
+#include "U06/U06CombatHUD.h"
+#include "U06/U06SparringArena.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -219,6 +221,18 @@ void AU03EncounterGameMode::RestartPlayer(AController* Controller)
         }
         return; // information fixture only, no extra gameplay encounter or AI
     }
+    if(P&&IsSparring())
+    {
+        AU06SparringArena* Arena=AU06SparringArena::GetActive(GetWorld());
+        if(!Arena)
+        {
+            const bool bPvE=UGameplayStatics::ParseOption(OptionsString,TEXT("Ruleset")).Equals(TEXT("PvE"),ESearchCase::IgnoreCase);
+            Arena=GetWorld()->SpawnActor<AU06SparringArena>();
+            if(Arena)Arena->InitializeArena(FVector(14000.,-1200.,98.15),bPvE?AnimeMMORPG::U06::ERuleSet::PvE:AnimeMMORPG::U06::ERuleSet::PvP);
+        }
+        if(Arena)Arena->RegisterFighter(P);
+        return;
+    }
     if(!P||IsRegression()||AU03Encounter::ForSubject(P))return;
     TSet<int32> Occupied;for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)if(!E->GetSnapshot().bClosed)Occupied.Add(E->GetSnapshot().Station);
     int32 Station=0;while(Occupied.Contains(Station))++Station;
@@ -227,9 +241,10 @@ void AU03EncounterGameMode::RestartPlayer(AController* Controller)
     auto* E=GetWorld()->SpawnActor<AU03Encounter>();E->Initialize(PC,P,FTransform(FRotator::ZeroRotator,Base),FTransform(FRotator(0,180,0),Base+FVector(500,0,0)),Station);
 }
 bool AU03EncounterGameMode::IsRegression() const {return UGameplayStatics::ParseOption(OptionsString,TEXT("U03Regression"))==TEXT("1");}
+bool AU03EncounterGameMode::IsSparring() const {return UGameplayStatics::ParseOption(OptionsString,TEXT("U06Sparring"))==TEXT("1");}
 void AU03EncounterGameMode::PreLogin(const FString& Options,const FString& Address,const FUniqueNetIdRepl& UniqueId,FString& ErrorMessage)
 {
-    Super::PreLogin(Options,Address,UniqueId,ErrorMessage);if(IsRegression()||!ErrorMessage.IsEmpty())return;
+    Super::PreLogin(Options,Address,UniqueId,ErrorMessage);if(IsRegression()||IsSparring()||!ErrorMessage.IsEmpty())return;
     int32 Count=0;for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)if(!E->GetSnapshot().bClosed)++Count;
     if(Count>=4)ErrorMessage=TEXT("C2 lab has four encounter stations");
 }
@@ -239,6 +254,7 @@ void AU03EncounterGameMode::Logout(AController* Exiting)
     // cleanup. Encounter ownership survives that step and is the logout key.
     if(Exiting)
     {
+        if(AU06SparringArena* Arena=AU06SparringArena::GetActive(GetWorld()))Arena->UnregisterFighter(Exiting);
         TArray<AU03Encounter*> Owned;
         for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)if(E->GetOwner()==Exiting)Owned.Add(*E);
         for(auto* E:Owned){E->Close(GetWorld()->GetTimeSeconds());E->Destroy();}
@@ -275,4 +291,5 @@ void AU03EncounterHUD::DrawHUD()
             DrawText(FString::Printf(TEXT("[%s] Attack | [%s] Guard | CC %s %.1fs | slow %.0f%%"),*Key(AnimeMMORPG::U01::Attack),*Key(AnimeMMORPG::U01::Guard),Now<C.HardEnd?CC[FMath::Min<int32>(C.HardCC,5)]:CC[0],FMath::Max(0.,C.HardEnd-Now),C.SlowFraction*100.),FLinearColor::White,20,145);
         }
     }
+    AnimeMMORPG::U06::DrawU06CombatHUD(this,Canvas,PC);
 }

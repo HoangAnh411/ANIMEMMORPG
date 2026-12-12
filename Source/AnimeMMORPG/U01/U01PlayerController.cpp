@@ -8,6 +8,9 @@
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
 #include "U06/U06KiemVuCatalog.h"
+#include "U06/U06SkillScreenWidget.h"
+#include "U06/U06SparringArena.h"
+#include "EngineUtils.h"
 #include "U01AnimInstance.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "U01Menu.h"
@@ -93,6 +96,20 @@ void AU01PlayerController::BeginPlay()
     if(Settings)Settings->EnsureLoaded();
     RebuildLocalMapping();ApplyPreferences();
     if (MenuClass) MenuWidget = CreateWidget<UU01Menu>(this, MenuClass);
+    SkillScreenWidget = CreateWidget<UU06SkillScreenWidget>(this, UU06SkillScreenWidget::StaticClass());
+    if (HasAuthority() && GetWorld() && GetWorld()->GetMapName().EndsWith(TEXT("L_CharacterCombatLab")))
+    {
+        bool bHasZone = false;
+        for (TActorIterator<AU06SafeZoneVolume> It(GetWorld()); It; ++It) { bHasZone = true; break; }
+        if (!bHasZone)
+        {
+            const FVector Center = GetPawn() ? GetPawn()->GetActorLocation() : FVector(0., 0., 98.15);
+            FActorSpawnParameters Params;
+            Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+            if (auto* Z = GetWorld()->SpawnActor<AU06SafeZoneVolume>(AU06SafeZoneVolume::StaticClass(), FTransform(Center), Params))
+                Z->ConfigureZone(FVector(350., 350., 220.), TEXT("[ KHU AN TOAN - SAFE ZONE | NHAN K ]"));
+        }
+    }
     if (FSlateApplication::IsInitialized())
     {
         PhysicalInputObserver = MakeShared<FU01PhysicalObserver>(this);
@@ -113,6 +130,7 @@ void AU01PlayerController::EndPlay(const EEndPlayReason::Type Reason)
     if (IsLocalPlayerController())
     {
         if (MenuWidget) { MenuWidget->RemoveFromParent(); MenuWidget = nullptr; }
+        if (SkillScreenWidget) { SkillScreenWidget->RemoveFromParent(); SkillScreenWidget = nullptr; }
         if (FSlateApplication::IsInitialized())
         {
             FSlateApplication::Get().UnregisterInputPreProcessor(PhysicalInputObserver);
@@ -266,6 +284,12 @@ bool AU01PlayerController::ObservePhysicalKey(FKey Key, bool bDown,bool bChord)
         UE_LOG(LogU01Control, Display, TEXT("PhysicalPress key=%s state=%d accepted=%d reason=%s"),
             *Key.ToString(), int32(ControlState), IsMotorKey(Key) ? Accepts(Key) : (ControlState == EU01ControlState::Playing && ReleaseGate.Allows(Key)),
             ControlState != EU01ControlState::Playing ? TEXT("ControlLocked") : bFixtureBlocked ? TEXT("MotorFixtureLocked") : (ReleaseGate.Allows(Key) ? TEXT("Ready") : TEXT("AwaitingPhysicalRelease")));
+        if (bNewPhysicalEdge && !bConsoleInput && ExtendedPrefs.Keys.IsValidIndex(AnimeMMORPG::U06::SkillScreen)
+            && AnimeMMORPG::U01::CanonicalKey(Key) == AnimeMMORPG::U01::CanonicalKey(ExtendedPrefs.Keys[AnimeMMORPG::U06::SkillScreen]))
+        {
+            if (IsSkillScreenOpen()) { CloseSkillScreen(); return true; }
+            if (ControlState == EU01ControlState::Playing && !bMotorLocked && ReleaseGate.Allows(Key)) { ToggleSkillScreen(); return true; }
+        }
         // The preprocessor sees UMG clicks BEFORE Resume changes state. No UI click can become an attack.
         if(bNewPhysicalEdge && !bConsoleInput && ControlState==EU01ControlState::Playing && !bMotorLocked && ReleaseGate.Allows(Key))
             if(auto* C=Cast<AU01Character>(GetPawn());C&&C->Combat)
@@ -482,6 +506,7 @@ void AU01PlayerController::LockControls(EU01ControlState NewState, const TCHAR* 
     if (auto* C=Cast<AU01Character>(GetPawn()); C && C->Combat) C->Combat->SetControlPlaying(false);
     FlushPressedKeys();
     bShowMouseCursor = true;
+    if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
     if (MenuWidget)
     {
         MenuWidget->ShowMainMenu();
@@ -521,6 +546,7 @@ void AU01PlayerController::ResumePlaying()
     CancelRebind();
     ReconcilePhysicalReleases();
     if (MenuWidget) MenuWidget->RemoveFromParent();
+    if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
     FlushPressedKeys();
     ControlState = EU01ControlState::Playing;
     bMotorLocked = false;
@@ -752,4 +778,60 @@ TSharedRef<FJsonObject> AU01PlayerController::GetU04InputDiagnostic() const
         bool Observed=false,OSHeld=false;for(FKey Physical:AnimeMMORPG::U01::PhysicalKeys(Binding)){Observed|=ObservedKeys.Contains(Physical);OSHeld|=PhysicalDown(Physical);}K->SetBoolField(TEXT("observedPhysical"),Observed);K->SetBoolField(TEXT("osHeld"),OSHeld);Values.Add(MakeShared<FJsonValueObject>(K));
     }
     J->SetArrayField(TEXT("keys"),Values);if(const APawn* P=GetPawn()){J->SetStringField(TEXT("pawn"),P->GetPathName());J->SetStringField(TEXT("velocity"),P->GetVelocity().ToString());}return J;
+}
+
+bool AU01PlayerController::IsSkillScreenOpen() const
+{
+    return SkillScreenWidget && SkillScreenWidget->IsInViewport();
+}
+
+void AU01PlayerController::ToggleSkillScreen()
+{
+    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer) return;
+    if (IsSkillScreenOpen()) { CloseSkillScreen(); return; }
+    if (ControlState != EU01ControlState::Playing) return;
+    if (!SkillScreenWidget) SkillScreenWidget = CreateWidget<UU06SkillScreenWidget>(this, UU06SkillScreenWidget::StaticClass());
+    if (!SkillScreenWidget) return;
+
+    QuarantineHeldKeys();
+    CancelRebind();
+    ControlState = EU01ControlState::Menu;
+    bMotorLocked = true;
+    if (auto* C = Cast<AU01Character>(GetPawn()))
+    {
+        C->SetControlLocked(true);
+        if (C->Combat) C->Combat->SetControlPlaying(false);
+    }
+    FlushPressedKeys();
+    bShowMouseCursor = true;
+    if (MenuWidget && MenuWidget->IsInViewport()) MenuWidget->RemoveFromParent();
+    SkillScreenWidget->SyncFromPawnLoadout();
+    SkillScreenWidget->AddToPlayerScreen(110);
+    SetInputMode(FInputModeUIOnly().SetWidgetToFocus(SkillScreenWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+    if (auto* LP = GetLocalPlayer()) if (UGameViewportClient* Viewport = LP->ViewportClient.Get())
+    {
+        Viewport->SetMouseCaptureMode(EMouseCaptureMode::NoCapture);
+        Viewport->SetMouseLockMode(EMouseLockMode::DoNotLock);
+    }
+}
+
+void AU01PlayerController::CloseSkillScreen()
+{
+    if (!IsLocalPlayerController()) return;
+    if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
+    if (ControlState != EU01ControlState::Playing) ResumePlaying();
+}
+
+void AU01PlayerController::ServerSparringAction_Implementation(uint8 ActionKind, uint8 RuleSet)
+{
+    if (!HasAuthority()) return;
+    AU06SparringArena* Arena = AU06SparringArena::GetActive(GetWorld());
+    if (!Arena || AU06SparringArena::ForSubject(GetPawn()) != Arena) return;
+    const double Now = GetWorld()->GetTimeSeconds();
+    if (ActionKind == 0)
+        Arena->SetRuleSet(RuleSet == uint8(AnimeMMORPG::U06::ERuleSet::PvP) ? AnimeMMORPG::U06::ERuleSet::PvP : AnimeMMORPG::U06::ERuleSet::PvE);
+    else if (ActionKind == 1)
+        Arena->StartRound(Now);
+    else if (ActionKind == 2)
+        Arena->ReturnToStaging(Now);
 }

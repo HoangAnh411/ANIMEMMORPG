@@ -1,5 +1,6 @@
 #include "U02CollisionWorld.h"
 #include "U06/U06CombatGeometry.h"
+#include "U06/U06SparringArena.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "U04/U04BFPSFixture.h"
 #include "U03/U03Encounter.h"
@@ -287,7 +288,9 @@ void UU02CollisionWorld::CollectHitCandidates(const FPending& P,TArray<FHitCandi
         auto* Shape=H.Component.Get();if(!Shape||!Shape->IsQueryCollisionEnabled()||Shape->GetOwner()->IsActorBeingDestroyed()||H.Current.Life.Pawn==P.Action.Source.Pawn)continue;
         const bool EncounterPair=AU03Encounter::ForSubject(P.Component->GetOwner())||AU03Encounter::ForSubject(Shape->GetOwner());
         if(EncounterPair&&!AU03Encounter::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
-        if(!EncounterPair&&Cast<AU01Character>(Shape->GetOwner())&&!bCharacterFixtureTargets && !DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==P.Component->GetOwner()&&E.Target.Get()==Shape->GetOwner())||(E.Actor.Get()==Shape->GetOwner()&&E.Target.Get()==P.Component->GetOwner());}))continue;
+        const bool SparringPair=!EncounterPair&&(AU06SparringArena::ForSubject(P.Component->GetOwner())||AU06SparringArena::ForSubject(Shape->GetOwner()));
+        if(SparringPair&&!AU06SparringArena::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
+        if(!EncounterPair&&!SparringPair&&Cast<AU01Character>(Shape->GetOwner())&&!bCharacterFixtureTargets && !DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==P.Component->GetOwner()&&E.Target.Get()==Shape->GetOwner())||(E.Actor.Get()==Shape->GetOwner()&&E.Target.Get()==P.Component->GetOwner());}))continue;
         if(H.AvailableFrom>P.Slice.EndSeconds)continue;
         const bool Continuous=Source->Previous.Life==Source->Current.Life&&Source->Previous.Epoch==Source->Current.Epoch
             &&H.Previous.Life==H.Current.Life&&H.Previous.Epoch==H.Current.Epoch&&H.Previous.Radius==H.Current.Radius;
@@ -381,6 +384,7 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
         const auto Snap=B->GetCombatSnapshot();if(FLifeId{Snap.PawnId,Snap.LifeGeneration}==C.Id.Action.Source)SourceVital=B->GetOwner()->FindComponentByClass<UU02VitalComponent>();
     }
     if(TargetVital&&SourceVital&&(AU03Encounter::ForSubject(SourceVital->GetOwner())||AU03Encounter::ForSubject(TargetVital->GetOwner()))&&!AU03Encounter::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
+    if(TargetVital&&SourceVital&&(AU06SparringArena::ForSubject(SourceVital->GetOwner())||AU06SparringArena::ForSubject(TargetVital->GetOwner()))&&!AU06SparringArena::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
     if(!TargetCurrent||!TargetVital||!SourceVital||!TargetVital->IsAlive(C.Id.Target)||!SourceVital->IsAlive(C.Id.Action.Source)
         ||!FMath::IsFinite(SourceVital->GetAttackFactor())||SourceVital->GetAttackFactor()<0||!Ledger.ResolveHit(C))return false;
     using namespace AnimeMMORPG::U03;
@@ -640,6 +644,8 @@ void UU02CollisionWorld::CollectCurrent(double Through,TArray<FHitCandidate>& Ou
         {
             const bool EncPair=AU03Encounter::ForSubject(Src)||AU03Encounter::ForSubject(Tgt);
             if(EncPair)return AU03Encounter::CanDamage(Src,Tgt);
+            const bool SparPair=AU06SparringArena::ForSubject(Src)||AU06SparringArena::ForSubject(Tgt);
+            if(SparPair)return AU06SparringArena::CanDamage(Src,Tgt);
             if(Cast<AU01Character>(Tgt)&&!bCharacterFixtureTargets&&!DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==Src&&E.Target.Get()==Tgt)||(E.Actor.Get()==Tgt&&E.Target.Get()==Src);}))return false;
             return true;
         };

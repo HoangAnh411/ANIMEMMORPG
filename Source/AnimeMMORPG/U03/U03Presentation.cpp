@@ -3,6 +3,7 @@
 #include "U03InformationVisibility.h"
 #include "U03TelegraphComponent.h"
 #include "U02/U02NetworkState.h"
+#include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
 #include "U02/U02LabDummy.h"
 #include "U01/U01PlayerController.h"

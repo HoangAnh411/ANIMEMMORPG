@@ -103,6 +103,9 @@ struct FU06RepLoadout
     UPROPERTY() bool bHasAimMode = false;
     UPROPERTY() bool bUsesAmmo = false;
     UPROPERTY() TArray<uint32> SlotCodes;
+    UPROPERTY() bool bInSafeZone = false;
+    UPROPERTY() bool bInActiveMatch = false;
+    UPROPERTY() double OutOfCombatReadyAt = 0.;
     UPROPERTY() FString LastNotice;
 };
 
@@ -118,6 +121,11 @@ struct FU06RepResourceState
     UPROPERTY() bool bAiming = false;
     UPROPERTY() bool bAimSteady = false;
     UPROPERTY() bool bParryCounterReady = false;
+    UPROPERTY() double ParryCounterEnd = 0.;
+    UPROPERTY() int32 ActiveDoTCount = 0;
+    UPROPERTY() int32 ActiveBuffCount = 0;
+    UPROPERTY() double AttackMult = 1.;
+    UPROPERTY() double DefenseBonus = 0.;
     UPROPERTY() double MoveSpeedMult = 1.;
     UPROPERTY() double CastMoveSpeedMult = 0.;
     UPROPERTY() uint32 ActiveSkillCode = 0;
@@ -152,6 +160,8 @@ public:
     void SubmitAimIntent(bool bPressed, uint64 Sequence, double LocalSeconds, double Yaw);
     bool RegisterSkillDefinition(const AnimeMMORPG::U06::FSkillDefinition& Def);
     void SetSafeZoneAuthority(bool bInSafeZone);
+    void SetInActiveMatchAuthority(bool bInMatch);
+    void ClearCombatTimerForStaging();
     void SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet);
     bool ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots, double Now, FString& OutReason);
     void RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes);
@@ -187,6 +197,8 @@ private:
     friend struct FU06A1Access;
     friend struct FU06BAccess;
     friend struct FU06CAccess;
+    friend struct FU06DAccess;
+    friend class AU06SparringArena;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
     UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
     UPROPERTY(Replicated) FU06RepResourceState RepResource;

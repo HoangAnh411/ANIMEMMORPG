@@ -135,13 +135,28 @@ bool UU02CombatComponent::RegisterSkillDefinition(const AnimeMMORPG::U06::FSkill
 void UU02CombatComponent::SetSafeZoneAuthority(bool bInSafeZone)
 {
     if(!Model||!Character()||!Character()->HasAuthority())return;
+    if(Model->Loadout().bInSafeZone==bInSafeZone)return;
     Model->Loadout().bInSafeZone=bInSafeZone;
+    Publish(FMath::Max(Model->Time(),double(GetWorld()->GetTimeSeconds())),true);
+}
+void UU02CombatComponent::SetInActiveMatchAuthority(bool bInMatch)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    if(Model->Loadout().bInActiveMatch==bInMatch)return;
+    Model->Loadout().bInActiveMatch=bInMatch;
+    Publish(FMath::Max(Model->Time(),double(GetWorld()->GetTimeSeconds())),true);
+}
+void UU02CombatComponent::ClearCombatTimerForStaging()
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    Model->Loadout().LastHostileSeconds=-1000.;
+    Publish(FMath::Max(Model->Time(),double(GetWorld()->GetTimeSeconds())),true);
 }
 void UU02CombatComponent::SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleSet)
 {
     if(!Model||!Character()||!Character()->HasAuthority())return;
     Model->Loadout().RuleSet=InRuleSet;
-    Publish(Model->Time(),true);
+    Publish(FMath::Max(Model->Time(),double(GetWorld()->GetTimeSeconds())),true);
 }
 bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf,AnimeMMORPG::U06::ESpecTag NewSpec,const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots,double Now,FString& OutReason)
 {
@@ -427,12 +442,24 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     RepLoadout.bHasAimMode=Load.Capabilities.bHasAimMode;RepLoadout.bUsesAmmo=Load.Capabilities.bUsesAmmo;
     RepLoadout.SlotCodes.SetNum(AnimeMMORPG::U06::FLoadoutState::SlotCount);
     for(int32 I=0;I<AnimeMMORPG::U06::FLoadoutState::SlotCount;++I)RepLoadout.SlotCodes[I]=Load.Slots[I].Code;
+    RepLoadout.bInSafeZone=Load.bInSafeZone;
+    RepLoadout.bInActiveMatch=Load.bInActiveMatch;
+    RepLoadout.OutOfCombatReadyAt=Load.LastHostileSeconds+10.0;
     const auto& Am=Model->Ammo();
     RepResource.CurrentAmmo=Am.Current;RepResource.MaxAmmo=Am.Max;RepResource.bReloading=Am.bReloading;
     RepResource.ReloadStart=Am.ReloadStart;RepResource.ReloadEnd=Am.ReloadEnd;
     RepResource.bAiming=Model->IsAiming();
     RepResource.bAimSteady=Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::AimSteady,Now);
     RepResource.bParryCounterReady=Model->Effects().HasTag(AnimeMMORPG::U06::ESkillTag::ParryCounterReady,Now);
+    RepResource.ParryCounterEnd=0.;
+    for(const auto& Tag:Model->Effects().GetTags())
+        if(Tag.Tag==AnimeMMORPG::U06::ESkillTag::ParryCounterReady && Now>=Tag.Start && Now<Tag.End)
+            RepResource.ParryCounterEnd=FMath::Max(RepResource.ParryCounterEnd,Tag.End);
+    RepResource.ActiveDoTCount=Model->Effects().GetDoTs().Num();
+    RepResource.ActiveBuffCount=0;
+    for(const auto& Mod:Model->Effects().GetStatMods())if(Now<Mod.End)++RepResource.ActiveBuffCount;
+    RepResource.AttackMult=Model->Effects().GetAttackMultiplier(Now);
+    RepResource.DefenseBonus=Model->Effects().GetDefenseBonus(Now);
     RepResource.MoveSpeedMult=Model->Effects().GetMoveSpeedMultiplier(Now);
     RepResource.CastMoveSpeedMult=Model->Current()?Model->Current()->GetSkillDefinition().Policy.CastMoveSpeedMultiplier:0.;
     if(const auto* A=Model->Current())
@@ -462,7 +489,9 @@ void UU02CombatComponent::Publish(double Now,bool Force)
     if(Force||Before.Phase!=Snapshot.Phase||Before.ActionSequence!=Snapshot.ActionSequence||Before.AimYawDegrees!=Snapshot.AimYawDegrees||Before.Energy!=Snapshot.Energy
         ||BeforeRes.ActiveSkillCode!=RepResource.ActiveSkillCode||BeforeRes.bParryCounterReady!=RepResource.bParryCounterReady
         ||BeforeRes.CurrentAmmo!=RepResource.CurrentAmmo||BeforeRes.bReloading!=RepResource.bReloading||BeforeRes.bAiming!=RepResource.bAiming||BeforeRes.bAimSteady!=RepResource.bAimSteady
-        ||BeforeLoad.LoadoutRevision!=RepLoadout.LoadoutRevision)
+        ||BeforeLoad.LoadoutRevision!=RepLoadout.LoadoutRevision
+        ||BeforeLoad.bInSafeZone!=RepLoadout.bInSafeZone||BeforeLoad.bInActiveMatch!=RepLoadout.bInActiveMatch
+        ||BeforeLoad.RuleSet!=RepLoadout.RuleSet||BeforeRes.ActiveDoTCount!=RepResource.ActiveDoTCount)
         Character()->ForceNetUpdate();
     if(Before.ActionSequence!=Snapshot.ActionSequence&&Snapshot.ActionSequence)Trace(TEXT("ActionStarted"),Snapshot.StartSeconds);
 }

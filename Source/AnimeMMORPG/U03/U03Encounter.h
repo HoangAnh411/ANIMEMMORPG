@@ -81,6 +81,7 @@ public:
     virtual void Logout(AController* Exiting) override;
 private:
     bool IsRegression() const;
+    bool IsSparring() const;
 };
 
 UCLASS()

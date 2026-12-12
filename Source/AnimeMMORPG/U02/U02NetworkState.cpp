@@ -1,6 +1,7 @@
 #include "U02NetworkState.h"
 #include "U06/U06KiemVuCatalog.h"
 #include "U06/U06CoXaCatalog.h"
+#include "U06/U06SparringArena.h"
 #include "U03/U03Encounter.h"
 #include "U02CombatComponent.h"
 #include "U02VitalComponent.h"
@@ -71,6 +72,16 @@ void AU02NetworkState::EmitState()
     for(TActorIterator<AU01Character> It(GetWorld());It;++It){auto P=It->Combat->GetDiagnostics();P->SetStringField(TEXT("id"),It->NetworkPawnId.ToString());P->SetBoolField(TEXT("local"),It->IsLocallyControlled());P->SetNumberField(TEXT("role"),It->GetLocalRole());P->SetNumberField(TEXT("remoteRole"),It->GetRemoteRole());P->SetStringField(TEXT("owner"),GetPathNameSafe(It->GetOwner()));P->SetStringField(TEXT("position"),It->GetActorLocation().ToString());P->SetNumberField(TEXT("speed"),It->GetVelocity().Size2D());P->SetObjectField(TEXT("vital"),It->Vital->GetDiagnostics());P->SetNumberField(TEXT("lockMask"),It->GetU01Movement()->GetLockMask());P->SetBoolField(TEXT("montage"),It->GetMesh()->GetAnimInstance()&&It->GetMesh()->GetAnimInstance()->IsAnyMontagePlaying());if(auto* PC=Cast<AU01PlayerController>(It->GetController()))P->SetNumberField(TEXT("control"),int32(PC->ControlState));Pawns.Add(MakeShared<FJsonValueObject>(P));}
     for(TActorIterator<AU02LabDummy> It(GetWorld());It;++It){auto T=It->Vital->GetDiagnostics();T->SetStringField(TEXT("id"),It->NetworkPawnId.ToString());T->SetNumberField(TEXT("identityLife"),It->LifeGeneration);T->SetStringField(TEXT("position"),It->GetActorLocation().ToString());Targets.Add(MakeShared<FJsonValueObject>(T));}
     TArray<TSharedPtr<FJsonValue>> Encounters;for(TActorIterator<AU03Encounter> E(GetWorld());E;++E){const auto S=E->GetSnapshot();auto X=MakeShared<FJsonObject>();X->SetStringField(TEXT("id"),S.Id.ToString());X->SetNumberField(TEXT("revision"),S.Revision);X->SetNumberField(TEXT("result"),S.Result);X->SetNumberField(TEXT("ai"),S.AI);X->SetBoolField(TEXT("closed"),S.bClosed);X->SetStringField(TEXT("owner"),S.OwnerLabel);X->SetStringField(TEXT("player"),S.Player?S.Player->NetworkPawnId.ToString():TEXT(""));X->SetStringField(TEXT("monster"),S.Monster?S.Monster->NetworkPawnId.ToString():TEXT(""));Encounters.Add(MakeShared<FJsonValueObject>(X));}J->SetArrayField(TEXT("encounters"),Encounters);
+    if(const auto* Arena=AU06SparringArena::GetActive(GetWorld()))
+    {
+        const auto& S=Arena->GetSnapshot();
+        auto Sp=MakeShared<FJsonObject>();
+        Sp->SetNumberField(TEXT("state"),S.State);Sp->SetNumberField(TEXT("ruleSet"),S.RuleSet);Sp->SetNumberField(TEXT("round"),S.RoundNumber);
+        Sp->SetStringField(TEXT("fighterA"),S.FighterA?S.FighterA->NetworkPawnId.ToString():TEXT(""));
+        Sp->SetStringField(TEXT("fighterB"),S.FighterB?S.FighterB->NetworkPawnId.ToString():TEXT(""));
+        Sp->SetStringField(TEXT("winnerPawn"),S.WinnerPawnId.ToString());Sp->SetStringField(TEXT("winnerLabel"),S.WinnerLabel);
+        J->SetObjectField(TEXT("sparring"),Sp);
+    }
     for(const auto& R:Results)Events.Add(MakeShared<FJsonValueObject>(ResultJson(R)));J->SetArrayField(TEXT("pawns"),Pawns);J->SetArrayField(TEXT("targets"),Targets);J->SetArrayField(TEXT("results"),Events);UE_LOG(LogU02Network,Display,TEXT("U02F_STATE %s"),*Json(J));
 }
 void AU02NetworkState::ProcessFixture()
@@ -170,6 +181,45 @@ void AU02NetworkState::ProcessFixture()
             const double DX=FCString::Atod(*A[3]),DY=FCString::Atod(*A[4]);
             if(P.IsValidIndex(Idx)){P[Idx]->Combat->SetControlPlaying(true);P[Idx]->Combat->SubmitCombatIntent(AnimeMMORPG::U03::ECommand::Dodge,P[Idx]->Combat->GetLastCommand()+1,Now,P[Idx]->GetActorRotation().Yaw,FVector2D(DX,DY));}
         }
+        else if(Mode==TEXT("u06-sparring-ruleset")&&A.Num()>=3)
+        {
+            if(auto* Arena=AU06SparringArena::GetActive(GetWorld()))
+                Arena->SetRuleSet(A[2].Equals(TEXT("PvP"),ESearchCase::IgnoreCase)?AnimeMMORPG::U06::ERuleSet::PvP:AnimeMMORPG::U06::ERuleSet::PvE);
+        }
+        else if(Mode==TEXT("u06-sparring-start"))
+        {
+            W->SetLabCritRoll(0.5);
+            if(auto* Arena=AU06SparringArena::GetActive(GetWorld()))Arena->StartRound(Now);
+        }
+        else if(Mode==TEXT("u06-sparring-stage"))
+        {
+            if(auto* Arena=AU06SparringArena::GetActive(GetWorld()))Arena->ReturnToStaging(Now);
+        }
+        else if(Mode==TEXT("u06-sparring-pos")&&A.Num()>=3)
+        {
+            const double Dist=FCString::Atod(*A[2]);
+            if(auto* Arena=AU06SparringArena::GetActive(GetWorld()))
+            {
+                const auto& S=Arena->GetSnapshot();
+                if(S.FighterA&&S.FighterB)
+                {
+                    const FVector Mid=FVector(14000.,-1200.,98.15);
+                    S.FighterA->SetActorTransform(FTransform(FRotator(0,0,0),Mid+FVector(-Dist*0.5,0,0)),false,nullptr,ETeleportType::TeleportPhysics);
+                    S.FighterB->SetActorTransform(FTransform(FRotator(0,180,0),Mid+FVector(Dist*0.5,0,0)),false,nullptr,ETeleportType::TeleportPhysics);
+                    W->RebaseResetSubject(S.FighterA);W->RebaseResetSubject(S.FighterB);
+                }
+            }
+        }
+        else if(Mode==TEXT("u06-sparring-hp")&&A.Num()>=4)
+        {
+            // Bring target HP close to lethal via authoritative Resolve/Apply for fast live-matchup finish proof without cheating client RPC.
+            const int32 Idx=FCString::Atoi(*A[2]);
+            const int32 DamageAmt=FCString::Atoi(*A[3]);
+            if(P.IsValidIndex(Idx)&&P[Idx]->Vital&&DamageAmt>0)
+            {
+                P[Idx]->Vital->ApplyResolvedDoT(DamageAmt,1.0,Now,0.0);
+            }
+        }
     }
     else
     {
@@ -246,6 +296,23 @@ void AU02NetworkState::ProcessClientProbe()
         J->SetStringField(TEXT("observedTargetVel"),Vel.ToString());
         if(Local->GetPlayerState())J->SetNumberField(TEXT("pingMs"),double(Local->GetPlayerState()->GetPingInMilliseconds()));
         UE_LOG(LogU02Network,Display,TEXT("U06_CLIENT_SHOT %s"),*Json(J));
+    }
+    else if(Mode==TEXT("sparring-switch")&&A.Num()>=4)
+    {
+        const auto Prof=FCString::Atoi(*A[2])==1?AnimeMMORPG::U06::EProfession::CoXa:AnimeMMORPG::U06::EProfession::KiemVu;
+        const auto Spec=static_cast<AnimeMMORPG::U06::ESpecTag>(FMath::Clamp(FCString::Atoi(*A[3]),0,2));
+        const auto Slots=Prof==AnimeMMORPG::U06::EProfession::CoXa?AnimeMMORPG::U06::DefaultCoXaSlots(Spec):AnimeMMORPG::U06::DefaultKiemVuSlots(Spec);
+        TArray<uint32> Codes;for(const auto& Id:Slots)Codes.Add(Id.Code);
+        Local->Combat->RequestBuildSwitch(Prof,Spec,Codes);
+    }
+    else if(Mode==TEXT("sparring-skill")&&A.Num()>=3&&Remote)
+    {
+        const uint8 Slot=uint8(FMath::Clamp(FCString::Atoi(*A[2]),0,7));
+        const FVector Muzzle=Local->GetActorLocation()+FVector(0.,0.,39.);
+        const FVector AimPt=Remote->GetActorLocation()+FVector(0.,0.,-26.);
+        const FRotator AimRot=(AimPt-Muzzle).Rotation();
+        if(auto* PC=Cast<APlayerController>(Local->GetController()))PC->SetControlRotation(AimRot);
+        Local->Combat->SubmitSkillSlotIntent(Slot,++ClientCmdSeq,Now,AimRot.Yaw,AimRot.Pitch);
     }
 #endif
 }

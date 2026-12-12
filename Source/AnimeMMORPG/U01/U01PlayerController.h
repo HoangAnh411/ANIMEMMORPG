@@ -85,6 +85,10 @@ public:
     void ToggleInformationTarget();
     bool InformationTarget(FVector2D& Screen,FString& Text) const;
     bool RecentHitInformation(FVector2D& Screen,FString& Text) const;
+    UFUNCTION(BlueprintCallable, Category="U06") void ToggleSkillScreen();
+    UFUNCTION(BlueprintCallable, Category="U06") void CloseSkillScreen();
+    bool IsSkillScreenOpen() const;
+    UFUNCTION(Server, Reliable) void ServerSparringAction(uint8 ActionKind, uint8 RuleSet);
 private:
     friend struct FU04R1InputAccess;
     UPROPERTY(Transient) TObjectPtr<class AU03R1VisibilityWall> R1Wall;
@@ -97,6 +101,7 @@ private:
     FVector2D InformationScreen=FVector2D::ZeroVector;
     void UpdateEncounterInformation();
     UPROPERTY(Transient) TObjectPtr<UU01Menu> MenuWidget;
+    UPROPERTY(Transient) TObjectPtr<class UU06SkillScreenWidget> SkillScreenWidget;
     UPROPERTY(Transient) TObjectPtr<UU01SettingsSubsystem> Settings;
     AnimeMMORPG::U06::FExtendedPreferences ExtendedPrefs;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> LocalMapping;
