@@ -188,17 +188,19 @@ Cổng: hai nghề có cách đối phó lẫn nhau; đổi build không để s
 
 Phụ thuộc: U06.
 
+**Trạng thái hiện hành: U07 HOÀN TẤT KỸ THUẬT `U07.01–U07.07` (`READY_FOR_CLOSURE_REVIEW` · 2026-12-12)** trên source kiểm chứng `bc5a34db7650fc52a5c1f0751188abdd6009227a` (`168/168` Automation PASS gồm `164/164` U00–U06 + `4/4` U07, `10/10` Backend Unit Tests PASS, `U07-B/NetAuth-2` `17/17` PASS, `U07-C/Resilience-2` `4/4` cổng thảm họa `C1–C4` PASS, Package Win64 `48` tệp + `3/3` Smoke PASS + `0` rò rỉ bí mật) theo các quyết định **U07-Q1..Q5** (`0` plugin mới, chỉ thêm module UE `"HTTP"`, opt-in `-U07BackendUrl=`). **U08 chưa bắt đầu** (chờ duyệt & đồng bộ nhánh `u07/c-resilience-closure` lên `origin/main`). [Quyết định U07](U07/DECISIONS.md) · [Hợp đồng U07](U07/CONTRACTS.md) · [Hồ sơ khép U07](U07/CLOSURE.md)
+
 Trước U07.01, chốt ranh giới game server, xác thực và lưu dữ liệu; hợp đồng API/quyền truy cập, lỗi và giao dịch. Chọn backend theo yêu cầu đã đo; không mặc định UObject replication là lưu bền hoặc client được ghi tài sản trực tiếp.
 
-- [ ] U07.01 Tài khoản thử kín theo lời mời, xác thực và quản lý phiên.
-- [ ] U07.02 Tạo nhân vật, tên, ngoại hình tạm và nghề.
-- [ ] U07.03 Lưu cấp/XP, điểm, build, đồ, tiền, nhiệm vụ và điểm hồi sinh.
-- [ ] U07.04 Tách dữ liệu thiết kế với tài sản sở hữu; một phiên hoạt động mỗi nhân vật.
-- [ ] U07.05 Giao dịch nguyên tử và mã chống thực hiện lặp cho tiền/đồ.
-- [ ] U07.06 Version dữ liệu, migration, sao lưu và khôi phục.
-- [ ] U07.07 Công cụ nội bộ tra lịch sử tài sản và lỗi; bí mật chỉ ở server.
+- [x] U07.01 Tài khoản thử kín theo lời mời, xác thực và quản lý phiên — Đạt (`U07-A1` `T_A1_01/02/07`, `U07-B/NetAuth-2`, `U07AuthFlowWidgets`; mã mời & bearer token lưu SHA-256, mật khẩu `scrypt`, phân quyền 3 namespace). [REPORT-A1](U07/REPORT-A1.md) · [REPORT-B](U07/REPORT-B.md)
+- [x] U07.02 Tạo nhân vật, tên, ngoại hình tạm và nghề — Đạt (`T_A1_03` trần `4` nhân vật/tài khoản, tên duy nhất không phân biệt hoa/thường, chặn `Monster`, `BuildHydrationAndCosmeticZeroImpact` ngoại hình tạm `0%` tác động chỉ số/capsule/hurtbox). [REPORT-B](U07/REPORT-B.md)
+- [x] U07.03 Lưu cấp/XP, điểm, build, đồ, tiền, nhiệm vụ và điểm hồi sinh — Đạt (`schema_v1.sql` 13 bảng SQLite WAL, `T_A1_05/06`, `NetAuth-2` lưu bền Biến Thức & 8 ô qua Safe Zone, `Resilience-2` lưu bền vàng/vật phẩm/cấp/XP/SP/build/nhiệm vụ). [CLOSURE](U07/CLOSURE.md)
+- [x] U07.04 Tách dữ liệu thiết kế với tài sản sở hữu; một phiên hoạt động mỗi nhân vật — Đạt (`catalog_manifest_v1.json` 29/29 kỹ năng read-only; xác thực 2 pha `PreLogin` HMAC `< 0,1 ms` + `PostLogin` `claim-character`, Strict Reject `409 ERR_CHARACTER_ALREADY_ACTIVE` & `lease_epoch` fencing, `0` pawn thứ 2). [REPORT-B](U07/REPORT-B.md)
+- [x] U07.05 Giao dịch nguyên tử và mã chống thực hiện lặp cho tiền/đồ — Đạt (`BEGIN IMMEDIATE` + `synchronous=FULL`; kiểm chứng thực tế `taskkill /F` Dedicated Server trước commit `Gate C1` = `0` mất tài sản và ngay sau commit `Gate C2` = `idempotent_replay=true`, `0` nhân đôi, sửa payload → `409 ERR_IDEMPOTENCY_CONFLICT`). [REPORT-C](U07/REPORT-C.md)
+- [x] U07.06 Version dữ liệu, migration, sao lưu và khôi phục — Đạt (`0001_initial.sql`, kiểm checksum & `ERR_SCHEMA_MISMATCH`, `T_A1_08` migration `v1→v2`, kiểm chứng thực tế `Gate C3` sao lưu nóng `T1` → phá hủy DB/WAL `T2` → khôi phục sạch `T1` → đăng nhập lại khớp 100% và giao dịch tiếp bình thường). [REPORT-C](U07/REPORT-C.md)
+- [x] U07.07 Công cụ nội bộ tra lịch sử tài sản và lỗi; bí mật chỉ ở server — Đạt (`Backend/U07/admin_cli.py` chỉ localhost với `X-Admin-Key`, `T_A1_09`, `Gate C4` audit `6` giao dịch/`16` bút toán + `ERR_IDEMPOTENCY_CONFLICT`, **`0` rò rỉ bí mật** trên `54` tệp log/`Saved/` và `48` tệp `1.044,13 MB` `Package-1`). [REPORT-C](U07/REPORT-C.md)
 
-Cổng: tắt server giữa lúc thưởng, đăng nhập lại và gửi lại yêu cầu không mất/nhân tài sản; khôi phục thành công một bản sao lưu thử.
+Cổng: tắt server giữa lúc thưởng, đăng nhập lại và gửi lại yêu cầu không mất/nhân tài sản; khôi phục thành công một bản sao lưu thử. **ĐẠT** (`U07-C/Resilience-2`, `168/168` Automation PASS, Package + `3/3` Smoke PASS).
 
 ### U08 — Vòng PvE đầu tiên
 
