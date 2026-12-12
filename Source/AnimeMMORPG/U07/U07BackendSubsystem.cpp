@@ -1129,6 +1129,56 @@ void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
                 EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
             }
         }
+        else if (Verb == TEXT("update_quest") && Args.Num() >= 6)
+        {
+            const FString CharName = Args[2];
+            const FString IdemKey = Args[3];
+            const FString QuestId = Args[4];
+            const FString Status = Args[5];
+            const FString Progress = Args.Num() >= 7 ? Args[6] : TEXT("{\"done\":true}");
+
+            FU07ServerPlayerSession* TargetSess = nullptr;
+            for (auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    TargetSess = &Pair.Value;
+                    break;
+                }
+            }
+            if (TargetSess)
+            {
+                FU07TransactionRequest Req;
+                Req.IdempotencyKey = IdemKey;
+                Req.CharacterId = TargetSess->Snapshot.CharacterId;
+                Req.LeaseId = TargetSess->Lease.LeaseId;
+                Req.LeaseEpoch = TargetSess->Lease.LeaseEpoch;
+                Req.TxType = TEXT("quest_update");
+                Req.Reason = TEXT("u07_quest_probe");
+                Req.Operations.Add(FU07TransactionOp::MakeUpdateQuest(QuestId, Status, Progress));
+                TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+                CommitServerTransaction(Req, [WeakThis, Seq, QuestId, Status](bool bOk, const FU07TransactionReceipt& Receipt, const FU07ApiError& Err)
+                {
+                    if (!WeakThis.IsValid()) return;
+                    auto Ev = MakeShared<FJsonObject>();
+                    Ev->SetStringField(TEXT("event"), bOk ? TEXT("QuestCommitted") : TEXT("QuestFailed"));
+                    Ev->SetStringField(TEXT("seq"), Seq);
+                    Ev->SetStringField(TEXT("quest_def_id"), QuestId);
+                    Ev->SetStringField(TEXT("status"), Status);
+                    if (bOk)
+                    {
+                        Ev->SetStringField(TEXT("tx_id"), Receipt.TxId);
+                        Ev->SetBoolField(TEXT("idempotent_replay"), Receipt.bIdempotentReplay);
+                        Ev->SetNumberField(TEXT("state_version"), Receipt.StateVersion);
+                    }
+                    else
+                    {
+                        Ev->SetStringField(TEXT("code"), Err.Code);
+                    }
+                    WeakThis->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                });
+            }
+        }
         return;
     }
 

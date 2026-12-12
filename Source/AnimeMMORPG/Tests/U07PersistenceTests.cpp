@@ -386,4 +386,59 @@ bool FU07OptInZeroRegressionGuardTest::RunTest(const FString& Parameters)
     return true;
 }
 
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+    FU07RewardAndQuestTransactionCodecTest,
+    "AnimeMMORPG.U07.C.RewardAndQuestTransactionCodec",
+    U07BFlags)
+
+bool FU07RewardAndQuestTransactionCodecTest::RunTest(const FString& Parameters)
+{
+    using namespace AnimeMMORPG::U07;
+
+    // 1. Multi-op composite transaction (reward + quest + respawn) round-trip
+    FU07TransactionRequest Req;
+    Req.IdempotencyKey = TEXT("reward:encounter:enc-u07c-01:char:char-01");
+    Req.CharacterId = TEXT("char-01");
+    Req.LeaseId = TEXT("lease-01");
+    Req.LeaseEpoch = 3;
+    Req.TxType = TEXT("composite");
+    Req.Reason = TEXT("u07c_resilience_probe");
+    Req.Operations.Add(FU07TransactionOp::MakeGrantCurrency(TEXT("gold"), 250));
+    Req.Operations.Add(FU07TransactionOp::MakeGrantItem(TEXT("MAT_SCRAP_IRON_01"), 5, true, false));
+    Req.Operations.Add(FU07TransactionOp::MakeGrantXp(120));
+    Req.Operations.Add(FU07TransactionOp::MakeUpdateQuest(TEXT("Q_U07_SMOKE_01"), TEXT("completed"), TEXT("{\"stage\":2}")));
+    Req.Operations.Add(FU07TransactionOp::MakeUpdateRespawn(TEXT("/Game/AnimeMMORPG/Maps/L_NetworkLab"), TEXT("SAFE_HUB_DEFAULT"), FVector(14000., -1200., 98.15), 0.f));
+
+    const FString JsonText = SerializeJsonObject(TransactionRequestToJsonObject(Req));
+    FU07TransactionRequest Decoded;
+    TestTrue(TEXT("Composite tx roundtrip"), TransactionRequestFromJsonObject(ParseJsonObject(JsonText), Decoded));
+    TestEqual(TEXT("Composite ops count"), Decoded.Operations.Num(), 5);
+    TestEqual(TEXT("Quest op def id"), Decoded.Operations[3].QuestDefId, TEXT("Q_U07_SMOKE_01"));
+    TestEqual(TEXT("Quest op status"), Decoded.Operations[3].QuestStatus, TEXT("completed"));
+    TestEqual(TEXT("Respawn op anchor"), Decoded.Operations[4].RespawnAnchorId, TEXT("SAFE_HUB_DEFAULT"));
+
+    // 2. Receipt decoding for original commit and idempotent replay
+    const FString ReplayBody = TEXT("{\"ok\":true,\"request_id\":\"req_rep1\",\"data\":{\"tx_id\":\"tx-99\",\"idempotency_key\":\"reward:encounter:enc-u07c-01:char:char-01\",\"idempotent_replay\":true,\"character_id\":\"char-01\",\"state_version\":5,\"build_revision\":2,\"level\":2,\"xp\":20,\"skill_points_unspent\":1,\"wallets\":{\"gold\":250}}}");
+    TSharedPtr<FJsonObject> Data;
+    FU07ApiError Err;
+    TestTrue(TEXT("Replay envelope ok"), ParseApiEnvelope(200, ReplayBody, Data, Err));
+    FU07TransactionReceipt Receipt;
+    TestTrue(TEXT("Receipt parsed"), TransactionReceiptFromJsonObject(Data, Receipt));
+    TestTrue(TEXT("Receipt marks idempotent_replay=true"), Receipt.bIdempotentReplay);
+    TestEqual(TEXT("Receipt gold == 250"), Receipt.GetGold(), 250ll);
+    TestEqual(TEXT("Receipt level == 2"), Receipt.Level, 2);
+    TestEqual(TEXT("Receipt skill_points == 1"), Receipt.SkillPointsUnspent, 1);
+
+    // 3. Conflict & Fencing error envelopes (409 ERR_IDEMPOTENCY_CONFLICT / ERR_LEASE_FENCED)
+    const FString ConflictBody = TEXT("{\"ok\":false,\"request_id\":\"req_conf1\",\"error\":{\"code\":\"ERR_IDEMPOTENCY_CONFLICT\",\"message\":\"Payload không khớp.\",\"retryable\":false}}");
+    TestFalse(TEXT("Conflict envelope fails"), ParseApiEnvelope(409, ConflictBody, Data, Err));
+    TestEqual(TEXT("Conflict code"), Err.Code, TEXT("ERR_IDEMPOTENCY_CONFLICT"));
+    TestFalse(TEXT("Conflict not retryable"), Err.bRetryable);
+
+    const FString FencedBody = TEXT("{\"ok\":false,\"request_id\":\"req_fen1\",\"error\":{\"code\":\"ERR_LEASE_FENCED\",\"message\":\"Lease epoch cũ.\",\"retryable\":false}}");
+    TestFalse(TEXT("Fenced envelope fails"), ParseApiEnvelope(409, FencedBody, Data, Err));
+    TestEqual(TEXT("Fenced code"), Err.Code, TEXT("ERR_LEASE_FENCED"));
+    return true;
+}
+
 #endif // WITH_DEV_AUTOMATION_TESTS
