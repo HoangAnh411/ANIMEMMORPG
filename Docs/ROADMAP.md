@@ -232,23 +232,30 @@ Phụ thuộc: U08.
 
 Cổng: bốn client hoàn thành dungeon, thưởng đúng; mọi trận 1v1 kết thúc và trả nhân vật về trạng thái hợp lệ.
 
-### U10 — Bản thử kín
+### U10 — Bản thử kín & Nhịp dừng Art 1 (Art Vertical Slice)
 
 Phụ thuộc: U09.
 
+**Quyết định lộ trình Art 2 nhịp (chốt ngày 2026-12-13):** Thay vì dồn 100% model và animation tới tận `U14`, dự án chia sản xuất Art thành **2 nhịp rõ ràng**:
+- **Nhịp Art 1 (`U10.A`, ngay sau `U09` và khung build kỹ thuật `U10.01–U10.03`):** Dừng một nhịp gọn để dựng **pipeline Art Anime chuẩn** (Skeleton dùng chung 6 nghề, 1–2 model anime mẫu, toon shader/outline, vũ khí & bộ animation nền cho 2 nghề đầu `Kiếm Vũ` + `Cơ Xạ`, 1 mẫu quái/boss đại diện). Bản thử kín 4–8 người thật (`U10.04–U10.07`) chạy trên lát cắt này để khóa luôn cảm giác đọc đòn, camera, tầm vũ khí và FPS GPU thực trước khi mở rộng sang 6 nghề (`U11`).
+- **Nhịp Art 2 (`U14`):** Sản xuất hàng loạt phần model, animation, VFX, âm thanh và bản đồ còn lại theo đúng khuôn Skeleton/Shader/ngân sách GPU đã khóa ở `U10.A`, cuốn chiếu từng lát cắt.
+
 - [ ] U10.01 Build Windows có phiên bản, kiểm tra tương thích server và truy cập giới hạn.
 - [ ] U10.02 Báo lỗi kèm phiên bản/phiên chơi/log phù hợp.
-- [ ] U10.03 Hướng dẫn trong game, cài đặt hình/âm và thoát an toàn.
-- [ ] U10.04 Mời 4–8 người trước, tăng theo sức tải đo được.
-- [ ] U10.05 Đo FPS, memory, thời gian khung server, băng thông, lệch vị trí và lỗi lưu.
+- [ ] U10.03 Hướng dẫn trong game (có thể mở lại phần hướng dẫn tân thủ từ `U08.02` `DEFERRED`), cài đặt hình/âm và thoát an toàn.
+- [ ] U10.A1 *(Nhịp Art 1 — Pipeline & Rig chuẩn)* Chốt 1 bộ Skeleton/Rig anime dùng chung cho cả 6 nghề, quy ước tỷ lệ/socket vũ khí, cấu trúc thư mục và quyền phân phối asset.
+- [ ] U10.A2 *(Nhịp Art 1 — Model & Shader mẫu)* Dựng 1–2 model nhân vật anime mẫu, Toon Shader/Outline chuẩn, vũ khí mẫu `Kiếm Vũ` & `Cơ Xạ` và 1 mẫu quái/boss đại diện (`0%` tác động capsule/hurtbox/tầm đánh authority).
+- [ ] U10.A3 *(Nhịp Art 1 — Animation & Hiệu năng thực)* Bộ animation nền (locomotion, né, đỡ/parry, combo và kỹ năng đại diện 2 nghề đầu), đối soát khớp hit/telegraph/camera và đo FPS GPU thực (mở lại `U04-C2` khi cần) trước khi bước vào `U11`.
+- [ ] U10.04 Mời 4–8 người trước trên bản Vertical Slice, tăng theo sức tải đo được.
+- [ ] U10.05 Đo FPS (CPU/GPU thực với model anime), memory, thời gian khung server, băng thông, lệch vị trí và lỗi lưu.
 - [ ] U10.06 Quan sát đọc đòn, latency, camera, nguyên nhân thua và khả năng tự học.
 - [ ] U10.07 Thông báo dữ liệu có thể xóa; không nhận tiền hoặc hứa giữ tiến trình.
 
-Cổng: không lỗi tài sản/quyền tài khoản nghiêm trọng đã biết; không lỗi chặn dungeon; hai nghề đối phó được; người mới hoàn thành hướng dẫn không cần giải thích trực tiếp. Bàn giao báo cáo sửa ưu tiên. Sửa combat/mạng trước mở rộng thế giới.
+Cổng: không lỗi tài sản/quyền tài khoản nghiêm trọng đã biết; không lỗi chặn dungeon; hai nghề đối phó được; pipeline Skeleton/Rig/Shader/Animation mẫu đạt cảm giác đọc đòn và ngân sách FPS GPU thực; người mới hoàn thành hướng dẫn không cần giải thích trực tiếp. Bàn giao báo cáo sửa ưu tiên. Sửa combat/mạng và chuẩn rig trước mở rộng thế giới.
 
 ### U11 — Sáu nghề và chiều sâu build
 
-Phụ thuộc: U10. Thứ tự: Phá Trận → Hộ Ước → Ấn Sư → Ảnh Quyền, lần lượt kiểm chứng tầm dài, hỗ trợ/khiên, vùng tác dụng và bắt/quật.
+Phụ thuộc: U10 (bao gồm cổng Art Vertical Slice `U10.A`). Thứ tự: Phá Trận → Hộ Ước → Ấn Sư → Ảnh Quyền, lần lượt kiểm chứng tầm dài, hỗ trợ/khiên, vùng tác dụng và bắt/quật. Các nghề mới kế thừa trực tiếp bộ Skeleton/Rig & quy ước Toon/Socket đã khóa tại `U10.A` (dùng vũ khí/clip tạm hoặc tái dùng rig chuẩn trong khi hoàn thiện cơ chế; sản xuất bộ model/animation riêng hàng loạt ở `U14`).
 
 - [ ] U11.01 Mỗi nghề đi qua thiết kế, hoạt ảnh, mạng, PvE và PvP.
 - [ ] U11.02 Kiểm tra tương tác CC, khiên, projectile, bẫy và vùng kỹ năng.
@@ -287,13 +294,13 @@ Trước U13.01, chốt vòng đời instance/phân khu, nơi giữ quyền sở
 
 Cổng: 40 nhân vật thật sự di chuyển và chiến đấu trong phân khu, không chỉ 40 kết nối đứng yên; raid/trận đội và chuyển khu có kết quả nhất quán.
 
-### U14 — Nội dung và hình ảnh sản phẩm đầy đủ
+### U14 — Nội dung và hình ảnh sản phẩm đầy đủ *(Nhịp dừng Art 2 — Sản xuất hàng loạt)*
 
-Phụ thuộc: U13; art được sản xuất từng phần từ trước khi cơ chế tương ứng ổn định.
+Phụ thuộc: U13 và bộ khuôn Skeleton/Rig/Shader đã khóa tại `U10.A`; sản xuất cuốn chiếu từng lát cắt nội dung theo chuẩn đã kiểm chứng, không dồn dựng lại pipeline từ đầu.
 
 Ngân sách nội dung đầu: một thành phố, bốn vùng theo dải cấp, bốn dungeon, một raid, hai boss thế giới, hai bản đồ đấu trường, sáu nghề tối thiểu 10 kỹ năng/nghề chọn tám và hai Biến Thức.
 
-- [ ] U14.01 Tuyến chính nối đủ cấp 1–50, nhiệm vụ phụ theo nhu cầu XP/khám phá.
+- [ ] U14.01 Tuyến chính nối đủ cấp 1–50 (tích hợp hoàn chỉnh tuyến nhiệm vụ mở đầu `U08.02` `DEFERRED`), nhiệm vụ phụ theo nhu cầu XP/khám phá.
 - [ ] U14.02 Thay asset tạm bằng bộ thống nhất và có quyền phân phối.
 - [ ] U14.03 Animation, VFX, âm thanh, UI; kiểm tra lại hit khi thay model/clip.
 - [ ] U14.04 Tối ưu texture/mesh/ánh sáng/hiệu ứng/số đối tượng.
@@ -368,7 +375,7 @@ Công cụ theo nhu cầu: sân combat, hiển thị vùng đánh/trạng thái/
 
 ## 5. Kiểm soát phạm vi và rủi ro
 
-Bản thử kín chưa làm bốn nghề còn lại, raid, thế giới 40 người, xếp hạng, giao dịch, bang hội đầy đủ, kinh tế cấp 50 hoặc art riêng hàng loạt. Đây là hoãn theo giai đoạn, không tự xóa mục tiêu sản phẩm.
+Bản thử kín chỉ dựng bộ Art Vertical Slice mẫu `U10.A` cho 2 nghề đầu để khóa chuẩn Skeleton/Rig/Shader/FPS; chưa làm bốn nghề còn lại, raid, thế giới 40 người, xếp hạng, giao dịch, bang hội đầy đủ, kinh tế cấp 50 hoặc sản xuất art hàng loạt của `U14`. Đây là hoãn theo giai đoạn, không tự xóa mục tiêu sản phẩm.
 
 Không thêm gacha, cửa hàng, thú cưỡi, lãnh thổ hoặc tính năng ngoài Description vào đường phát triển chính.
 
@@ -383,7 +390,7 @@ Không thêm gacha, cửa hàng, thú cưỡi, lãnh thổ hoặc tính năng ng
 
 ## 6. Bước bắt đầu và cập nhật lịch
 
-Đường phụ thuộc: U00 → U01 → U02 → U03 → U04 → U05 → U06 → U07 → U08 → U09 → U10 → U11 → U12 → U13 → U14 → U15 → U16.
+Đường phụ thuộc: U00 → U01 → U02 → U03 → U04 → U05 → U06 → U07 → U08 → U09 → U10 *(kèm Nhịp Art 1: U10.A)* → U11 → U12 → U13 → U14 *(Nhịp Art 2: sản xuất hàng loạt)* → U15 → U16.
 
 Thứ tự đầu: quản lý phiên bản → build sạch/sân thử U00 → nhân vật và server/hai client U01 → hợp đồng action/collision và một đòn qua server U02 → combo/phòng thủ U03 → Windows/hiệu năng U04 → mạng xấu U05. Mốc kiểm chứng MMORPG quan trọng nhất là combat hai client qua server dưới mạng xấu; phép thử mạng cơ bản không được bỏ qua để chờ U05.
 
