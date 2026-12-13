@@ -206,15 +206,17 @@ Cổng: tắt server giữa lúc thưởng, đăng nhập lại và gửi lại 
 
 Phụ thuộc: U07.
 
-- [ ] U08.01 Một trung tâm, một vùng nhỏ, ba quái thường cận chiến/tầm xa/cơ động và một tinh anh.
-- [ ] U08.02 Sáu nhiệm vụ giới thiệu di chuyển, đánh, phòng thủ, kỹ năng, trang bị và tổ đội.
-- [ ] U08.03 Tiến trình cấp 1–10, XP, lên cấp và nâng kỹ năng.
-- [ ] U08.04 AI phát hiện, tiếp cận, đánh, rút về/reset.
-- [ ] U08.05 Drop, nhặt đồ, kho và kho nhận thưởng khi đầy.
-- [ ] U08.06 Checkpoint, chết/hồi sinh và chia sẻ mục tiêu nhiệm vụ đúng điều kiện.
-- [ ] U08.07 UI lỗi rõ khi thiếu điều kiện, đầy kho hoặc mất mạng.
+**Trạng thái hiện hành: U08 HOÀN TẤT THEO PHẠM VI ĐIỀU CHỈNH `U08-Q6` (`READY_FOR_REVIEW`, 2026-12-13; chờ phê duyệt đồng bộ `origin/main`)** trên source kiểm chứng `b554e6a213bf8aaf2c1c87657b9197137f1f4354` (`177/177` Automation PASS gồm `168/168` U00–U07 + `9/9` U08, `15/15` Backend Unit Tests PASS, Live E2E `E2E-7` `7/7` cổng PASS với `13` giao dịch SQLite WAL `committed` / `99` bút toán ledger / `0` rò rỉ bí mật trên `31` tệp, Package Win64 `48` tệp + `4/4` Map Smoke PASS gồm `L_U08_PvESlice.umap`). Hạng mục **`U08.02` (6 nhiệm vụ) và phần chia sẻ mục tiêu nhiệm vụ trong `U08.06` được hoãn (`DEFERRED`) theo quyết định `U08-Q6`** đã được người dùng phê duyệt (hạ tầng DB/catalog nhiệm vụ đã kiểm thử sẵn để mở lại ở `U10`/`U14.01`). **U09 chưa bắt đầu.** [Quyết định U08](U08/DECISIONS.md) · [Hợp đồng U08](U08/CONTRACTS.md) · [Hồ sơ khép U08](U08/CLOSURE.md)
 
-Bàn giao: vòng nhận mục tiêu → đánh → thưởng → chỉnh build → thử thách mới. Cổng: người mới hoàn thành chuỗi, thoát/vào vẫn tiếp tục được, không cần lệnh quản trị.
+- [x] U08.01 Một trung tâm, một vùng nhỏ, ba quái thường cận chiến/tầm xa/cơ động và một tinh anh — Đạt (`U08-B` `d33c375d`, bản đồ `L_U08_PvESlice.umap` LFS `131.893 B` + `4/4` Smoke PASS, 4 archetype `U08_MELEE`/`U08_RANGED`/`U08_MOBILE`/`U08_ELITE` & 7 kỹ năng `7001..7007`, giữ Zero Rewind `D1`). [REPORT-B](U08/REPORT-B.md)
+- [ ] U08.02 Sáu nhiệm vụ giới thiệu di chuyển, đánh, phòng thủ, kỹ năng, trang bị và tổ đội — **DEFERRED (`U08-Q6`)** theo phê duyệt người dùng (hạ tầng `character_quests` & `catalog_manifest_v2.json` đã kiểm thử sẵn ở `U08-A1`, mở lại ở `U10`/`U14.01`). [DECISIONS](U08/DECISIONS.md)
+- [x] U08.03 Tiến trình cấp 1–10, XP, lên cấp và nâng kỹ năng — Đạt (`U08-A1` + `U08-C`: trần cấp 10, `+1 SP`/cấp từ cấp 2, nâng bậc `1→3` & phân lại điểm miễn phí tại Khu An Toàn trên `[K]`, `0%` rò rỉ sang `ERuleSet::PvP`, kiểm chứng `E2E-7`). [REPORT-A1](U08/REPORT-A1.md) · [REPORT-C](U08/REPORT-C.md)
+- [x] U08.04 AI phát hiện, tiếp cận, đánh, rút về/reset — Đạt (`AU08PvEMonster` trạng thái `Idle/Chase/Attack/Returning/Defeated`, telegraph rõ, leash & bảo vệ Khu An Toàn, bất khả xâm phạm khi rút về và hồi đầy HP khi reset; `U08.B.AILeashResetAndSafeZoneProtection`). [REPORT-B](U08/REPORT-B.md)
+- [x] U08.05 Drop, nhặt đồ, kho và kho nhận thưởng khi đầy — Đạt (Drop gắn `IdempotencyKey` xác định, đầy túi `80/80` chặn sạch `[KHO DAY]` giữ nguyên đồ trên đất, thưởng Tinh Anh đổ an toàn `reward_overflow` `[KHO THUONG]`, Rương Kho `160` ô, mặc trang bị `8` ô và UI `[I]` 4 tab; `E2E-7` cổng `E2–E3`). [REPORT-C](U08/REPORT-C.md)
+- [x] U08.06 Checkpoint, chết/hồi sinh *(Đạt)* và chia sẻ mục tiêu nhiệm vụ đúng điều kiện *(DEFERRED theo `U08-Q6`; hàm `EvaluateQuestShareEligibility` `30 m` đã kiểm thử sẵn)* — Lưu Checkpoint `U08_HUB_GATE`/`U08_FIELD_OUTPOST` bền trên SQLite WAL, chết hiện `UU08RespawnWidget` và hồi sinh tại Checkpoint sau `5 s` với `0` lệnh quản trị (`E2E-7` cổng `E4–E5`). [CLOSURE](U08/CLOSURE.md)
+- [x] U08.07 UI lỗi rõ khi thiếu điều kiện, đầy kho hoặc mất mạng — Đạt (`FormatUserErrorMessage` + `U08PvEHUD` + `UU08InventoryWidget` tiền tố phi-màu sắc `[KHO DAY]` / `[KHO THUONG]` / `[THIEU DIEU KIEN]` / `[MAT KET NOI]`, lọc sạch `100%` bí mật; kiểm chứng `U08.C.ErrorBannerAndDisconnectRedaction` & `E2E-7` cổng `E3/E6/E7`). [REPORT-C](U08/REPORT-C.md)
+
+Bàn giao: vòng nhận mục tiêu → đánh → thưởng → chỉnh build → thử thách mới. Cổng: người mới hoàn thành chuỗi, thoát/vào vẫn tiếp tục được, không cần lệnh quản trị. **ĐẠT theo phạm vi điều chỉnh `U08-Q6`** (`E2E-7` `7/7` GATES PASS, `177/177` Automation PASS, `15/15` Backend PASS, Package + `4/4` Smoke PASS).
 
 ### U09 — Dungeon bốn người và PvP 1v1
 
