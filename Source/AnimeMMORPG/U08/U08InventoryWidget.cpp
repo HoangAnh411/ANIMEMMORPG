@@ -236,6 +236,12 @@ void UU08InventoryWidget::RefreshUI()
     }
 
     const auto& Sum = Prog->GetSummary();
+    LastObservedStateVersion = Sum.StateVersion;
+    LastObservedErrorSeq = Prog->GetLastErrorBanner().Sequence;
+    LastObservedItemCount = Prog->GetItems().Num();
+    LastObservedMaxHP = Sum.EffectiveMaxHP;
+    LastObservedProf = Pawn->Combat ? Pawn->Combat->GetU06Loadout().Profession : 0;
+    LastObservedRule = Pawn->Combat ? Pawn->Combat->GetU06Loadout().RuleSet : 0;
     const int32 BagCnt = Prog->CountItemsInContainer(TEXT("bag"));
     const int32 EqCnt = Prog->CountItemsInContainer(TEXT("equipped"));
     const int32 BankCnt = Prog->CountItemsInContainer(TEXT("bank"));
@@ -410,7 +416,23 @@ void UU08InventoryWidget::HandleSecondaryAction(int32 RowIndex)
 void UU08InventoryWidget::NativeTick(const FGeometry& Geometry, float DeltaSeconds)
 {
     Super::NativeTick(Geometry, DeltaSeconds);
-    RefreshUI();
+    const auto* PC = Cast<AU01PlayerController>(GetOwningPlayer());
+    const auto* Pawn = PC ? Cast<AU01Character>(PC->GetPawn()) : nullptr;
+    const auto* Prog = Pawn ? Pawn->Progress.Get() : nullptr;
+    if (!Prog) return;
+
+    const auto& Sum = Prog->GetSummary();
+    const uint8 CurProf = Pawn->Combat ? Pawn->Combat->GetU06Loadout().Profession : 0;
+    const uint8 CurRule = Pawn->Combat ? Pawn->Combat->GetU06Loadout().RuleSet : 0;
+    if (Sum.StateVersion != LastObservedStateVersion
+        || Prog->GetLastErrorBanner().Sequence != LastObservedErrorSeq
+        || Prog->GetItems().Num() != LastObservedItemCount
+        || Sum.EffectiveMaxHP != LastObservedMaxHP
+        || CurProf != LastObservedProf
+        || CurRule != LastObservedRule)
+    {
+        RefreshUI();
+    }
 }
 
 FReply UU08InventoryWidget::NativeOnKeyDown(const FGeometry& Geometry, const FKeyEvent& Event)

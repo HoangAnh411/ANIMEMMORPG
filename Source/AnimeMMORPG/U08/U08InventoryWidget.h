@@ -33,6 +33,12 @@ private:
     static constexpr int32 MaxDisplayedRows = 20;
 
     int32 ActiveTab = 0;
+    int32 LastObservedStateVersion = -1;
+    int32 LastObservedErrorSeq = -1;
+    int32 LastObservedItemCount = -1;
+    int32 LastObservedMaxHP = -1;
+    uint8 LastObservedProf = 255;
+    uint8 LastObservedRule = 255;
     TArray<FU07ItemInstance> VisibleItems;
 
     UPROPERTY(Transient) TObjectPtr<UTextBlock> HeaderLabel;

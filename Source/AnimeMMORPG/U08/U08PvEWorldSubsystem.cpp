@@ -350,7 +350,11 @@ bool UU08PvEWorldSubsystem::HandlePlayerRespawn(AU01Character* Pawn)
     if (!Pawn->Vital->GetSnapshot().bDead && !Pawn->Progress->GetRespawnState().bAwaitingRespawn) return false;
 
     const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
-    if (Now < Pawn->Progress->GetRespawnState().RespawnReadyAtServerSeconds) return false;
+    if (Now < Pawn->Progress->GetRespawnState().RespawnReadyAtServerSeconds)
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_RESPAWN_COOLDOWN"), FString(), EErrorSeverity::Warning);
+        return false;
+    }
 
     FTransform RespawnX(FRotator::ZeroRotator, FVector(-1800., 0., 98.15));
     FString CpName = TEXT("Cong Trung Tam An Toan");
@@ -841,7 +845,7 @@ bool UU08PvEWorldSubsystem::TryOpenStorage(AU01Character* Pawn, AU08StorageActor
 
 bool UU08PvEWorldSubsystem::HandleUpgradeSkill(AU01Character* Pawn, int32 SkillCode)
 {
-    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress) return false;
+    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead) return false;
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;
@@ -893,7 +897,7 @@ bool UU08PvEWorldSubsystem::HandleUpgradeSkill(AU01Character* Pawn, int32 SkillC
 
 bool UU08PvEWorldSubsystem::HandleRespecSkills(AU01Character* Pawn)
 {
-    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress) return false;
+    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead) return false;
     RegisterPlayerPawn(Pawn);
 
     const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
@@ -952,7 +956,7 @@ bool UU08PvEWorldSubsystem::HandleRespecSkills(AU01Character* Pawn)
 
 bool UU08PvEWorldSubsystem::HandleEquipItem(AU01Character* Pawn, const FString& ItemInstanceId, int32 TargetSlotIndex)
 {
-    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || ItemInstanceId.IsEmpty()) return false;
+    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;
@@ -1003,7 +1007,12 @@ bool UU08PvEWorldSubsystem::HandleEquipItem(AU01Character* Pawn, const FString& 
 
 bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex)
 {
-    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || ItemInstanceId.IsEmpty()) return false;
+    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
+    if (TargetContainer != TEXT("bag") && TargetContainer != TEXT("bank") && TargetContainer != TEXT("equipped"))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_VALIDATION"), TEXT("Kho dich khong hop le."), EErrorSeverity::Error);
+        return false;
+    }
     RegisterPlayerPawn(Pawn);
 
     int32 ResolvedSlot = TargetSlotIndex;
@@ -1076,7 +1085,7 @@ bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& I
 
 bool UU08PvEWorldSubsystem::HandleClaimOverflowItem(AU01Character* Pawn, const FString& ItemInstanceId)
 {
-    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || ItemInstanceId.IsEmpty()) return false;
+    if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;

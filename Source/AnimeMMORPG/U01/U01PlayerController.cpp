@@ -855,6 +855,8 @@ void AU01PlayerController::ToggleInventoryScreen()
     if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer) return;
     if (IsInventoryScreenOpen()) { CloseInventoryScreen(); return; }
     if (ControlState != EU01ControlState::Playing) return;
+    const auto* HydratedPawn = Cast<AU01Character>(GetPawn());
+    if (!HydratedPawn || !HydratedPawn->Progress || !HydratedPawn->Progress->GetSummary().bHydrated) return;
     if (!InventoryWidget) InventoryWidget = CreateWidget<UU08InventoryWidget>(this, UU08InventoryWidget::StaticClass());
     if (!InventoryWidget) return;
 
@@ -909,7 +911,15 @@ void AU01PlayerController::SyncU08RespawnOverlay()
     else if (RespawnWidget && RespawnWidget->IsInViewport())
     {
         RespawnWidget->RemoveFromParent();
-        if (ControlState == EU01ControlState::Playing) ApplyPlayingInputMode();
+        const bool bMainMenuVisible = MenuWidget && MenuWidget->IsInViewport();
+        if (ControlState != EU01ControlState::Playing && !bMainMenuVisible)
+        {
+            ResumePlaying();
+        }
+        else if (ControlState == EU01ControlState::Playing)
+        {
+            ApplyPlayingInputMode();
+        }
     }
 }
 

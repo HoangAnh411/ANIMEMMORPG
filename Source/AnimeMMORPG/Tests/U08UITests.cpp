@@ -128,14 +128,31 @@ bool FU08InventorySkillAndRespawnWidgetsTest::RunTest(const FString& Parameters)
     TestEqual(TEXT("Skill 4001 reset to Rank 1 via UI Respec"), Pawn->Progress->GetSkillRankForCode(4001), 1);
     TestEqual(TEXT("SP refunded back to 3"), Pawn->Progress->GetSummary().SkillPointsUnspent, 3);
 
-    // 3. Respawn Widget reflects Checkpoint name when awaiting respawn
-    Pawn->Progress->SetRespawnStateAuthority(true, 0., TEXT("Tien Don Canh Gac"));
+    // 3. Respawn Widget reflects Checkpoint name & premature respawn pushes ERR_RESPAWN_COOLDOWN + dead-state guard
+    Pawn->Progress->SetRespawnStateAuthority(true, World->GetTimeSeconds() + 5.0, TEXT("Tien Don Canh Gac"));
     UU08RespawnWidget* RespawnUI = CreateWidget<UU08RespawnWidget>(PC, UU08RespawnWidget::StaticClass());
     TestNotNull(TEXT("Created UU08RespawnWidget"), RespawnUI);
     if (!RespawnUI) return false;
     RespawnUI->TakeWidget();
     RespawnUI->RefreshUI();
     TestTrue(TEXT("Respawn widget shows Checkpoint name"), RespawnUI->GetBodyText().Contains(TEXT("Tien Don Canh Gac")));
+
+    if (auto* PvE = World->GetSubsystem<UU08PvEWorldSubsystem>())
+    {
+        TestFalse(TEXT("Premature respawn blocked during 5s cooldown"), PvE->HandlePlayerRespawn(Pawn));
+        TestEqual(TEXT("Premature respawn pushes ERR_RESPAWN_COOLDOWN"), Pawn->Progress->GetLastErrorBanner().ErrorCode, FString(TEXT("ERR_RESPAWN_COOLDOWN")));
+        TestFalse(TEXT("Invalid TargetContainer rejected cleanly"), PvE->HandleMoveItem(Pawn, TEXT("bag-0"), TEXT("reward_overflow"), 0));
+
+        // Kill pawn and verify dead-state mutations are rejected cleanly by authority
+        AnimeMMORPG::U02::FHitCandidate Lethal;
+        Lethal.Id.Target = Pawn->Vital->GetLife();
+        Lethal.RawDamage = 99999;
+        Lethal.TimestampSeconds = World->GetTimeSeconds();
+        Pawn->Vital->ApplyResolvedModified(Lethal, 1.0, 0.99, 1.0, 0.05, 0.0, nullptr);
+        TestTrue(TEXT("Pawn is dead"), Pawn->Vital->GetSnapshot().bDead);
+        TestFalse(TEXT("Dead pawn cannot upgrade skill"), PvE->HandleUpgradeSkill(Pawn, 4001));
+        TestFalse(TEXT("Dead pawn cannot move item"), PvE->HandleMoveItem(Pawn, TEXT("bag-0"), TEXT("bank"), 0));
+    }
 
     return true;
 }
