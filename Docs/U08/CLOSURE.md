@@ -1,8 +1,8 @@
-# Hồ sơ khép U08 (`READY_FOR_REVIEW` · 2026-12-13)
+# Hồ sơ khép U08 (`CLOSED ON MAIN` · 2026-12-13)
 
 **U08 (Vòng PvE đầu tiên: `U08.01`, `U08.03`, `U08.04`, `U08.05`, Checkpoint/Chết/Hồi sinh trong `U08.06`, và `U08.07`; hạng mục `U08.02` 6 nhiệm vụ cùng chia sẻ mục tiêu nhiệm vụ trong `U08.06` được hoãn `DEFERRED` theo quyết định `U08-Q6` đã được người dùng phê duyệt) đã hoàn tất trọn vẹn cả 4 đợt cô lập (`U08-A0`, `U08-A1`, `U08-B`, `U08-C`) và vượt qua mọi cổng kiểm chứng kỹ thuật.** [Roadmap](../ROADMAP.md) · [Quyết định U08-Q1..Q6](DECISIONS.md) · [Hợp đồng U08](CONTRACTS.md) · [Báo cáo U08-C](REPORT-C.md)
 
-**Chưa merge/push lên `origin/main` và chưa bắt đầu `U09`:** toàn bộ chuỗi nhánh `U08-A0 → U08-C` hiện niêm phong cục bộ tại `Artifacts/U08/U08-C/Source` (`u08/c-ui-e2e-closure`), chờ người dùng duyệt khép và cho lệnh đồng bộ `origin/main`.
+**U09 chưa bắt đầu** (nhánh `u08/closure-final` đã được phê duyệt kiểm toán tiền-push và đồng bộ fast-forward `--atomic` kèm đối tượng Git LFS `L_U08_PvESlice.umap` lên `origin/main` với `0` thay đổi C++/Content/Config so với mốc binary kiểm chứng `653f34ea`).
 
 ---
 
@@ -55,7 +55,8 @@
 | `U08-A0` | `u08/a0-contracts` (`884fca9a`) | `c00329a5d43f1416675ed87578adf8d9b54d59f216f43d6048d94a49eede680d` | Quyết định `U08-Q1..Q5`, `CONTRACTS.md`, `PVE_CONTENT_SPEC.md`, `catalog_manifest_v2.json`, `TEST-MATRIX.md`, `REPORT-A0.md` |
 | `U08-A1` | `u08/a1-backend-core` (`d9cb1d72`) | `61751a8c128cd5e43e1dc4031fa9fe17a9c32da806a937d802c4bbd47c1210bb` | Backend v2 (`upgrade_skill`, `respec_skills`, `equip_item`, `claim_overflow_item`), `U08PvETypes`, `U08PlayerProgressComponent` (`15/15` Backend, `171/171` Auto) |
 | `U08-B` | `u08/b-world-ai-loop` (`d33c375d`) | `4d1b5d07d8867017e3783ae84a06944743f1470de0f26839dc8ef30112819c8e` | `U08-Q6` deferral, AI 4 archetype & 7 kỹ năng, `L_U08_PvESlice.umap` (LFS), Checkpoint/Storage/Drop (`175/175` Auto, Package + `4/4` Smoke) |
-| `U08-C` | `u08/c-ui-e2e-closure` (`653f34ea` + commit khép tài liệu) | *(niêm phong tại `Artifacts/U08/U08-C/hashes.json` & `manifest.json`)* | UI thuần C++ (`[I]`, `[K]` nâng bậc, Hồi sinh, HUD `[G]`, banner lỗi), vá tích hợp Server↔Backend + gia cố tiền-push, **`177/177` Auto**, **`15/15` Backend**, **`7/7` Live E2E**, **Package + `4/4` Smoke**, Hồ sơ khép `U08` |
+| `U08-C` | `u08/c-ui-e2e-closure` (`653f34ea` / `31ff6700`) | `fd9e47a1ed9b286e6e0b740924f96524403c6f96ae53816b92046cd1f7e083d3` | UI thuần C++ (`[I]`, `[K]` nâng bậc, Hồi sinh, HUD `[G]`, banner lỗi), vá tích hợp Server↔Backend + gia cố tiền-push, **`177/177` Auto**, **`15/15` Backend**, **`7/7` Live E2E**, **Package + `4/4` Smoke**, Hồ sơ khép `U08` (`48` tệp niêm phong) |
+| `U08-Push-01` | `u08/closure-final` → `origin/main` | *(chứng thực push)* | Xem `Artifacts/U08/U08-Push-01/REPORT.md` — Push `--atomic` fast-forward + tải đối tượng LFS `L_U08_PvESlice.umap` (`cef848ce...`) lên `origin/main` + `origin/u08/closure-final` |
 
 ---
 
