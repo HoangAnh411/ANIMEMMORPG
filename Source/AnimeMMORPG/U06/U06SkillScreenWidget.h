@@ -22,6 +22,9 @@ public:
 
     void SyncFromPawnLoadout();
     FString GetSelectedTooltipText() const;
+    FString GetU08SkillRankStatusText() const;
+    void TriggerUpgradeInspectedSkill();
+    void TriggerRespecSkills();
 
 private:
     AnimeMMORPG::U06::EProfession DraftProfession = AnimeMMORPG::U06::EProfession::KiemVu;
@@ -39,6 +42,10 @@ private:
     UPROPERTY(Transient) TObjectPtr<UTextBlock> ServerNoticeLabel;
     UPROPERTY(Transient) TObjectPtr<UTextBlock> SparringStatusLabel;
     UPROPERTY(Transient) TObjectPtr<UWidget> SparringPanel;
+    UPROPERTY(Transient) TObjectPtr<UWidget> U08UpgradePanel;
+    UPROPERTY(Transient) TObjectPtr<UTextBlock> U08SkillRankLabel;
+    UPROPERTY(Transient) TObjectPtr<UButton> U08UpgradeBtn;
+    UPROPERTY(Transient) TObjectPtr<UButton> U08RespecBtn;
 
     UPROPERTY(Transient) TObjectPtr<UButton> ProfKiemVuBtn;
     UPROPERTY(Transient) TObjectPtr<UButton> ProfCoXaBtn;
@@ -91,4 +98,6 @@ private:
     UFUNCTION() void SparringToggleRuleSetClicked();
     UFUNCTION() void SparringStartRoundClicked();
     UFUNCTION() void SparringStagingClicked();
+    UFUNCTION() void U08UpgradeSkillClicked();
+    UFUNCTION() void U08RespecSkillsClicked();
 };

@@ -10,6 +10,8 @@
 #include "U06/U06KiemVuCatalog.h"
 #include "U06/U06SkillScreenWidget.h"
 #include "U08/U08PlayerProgressComponent.h"
+#include "U08/U08InventoryWidget.h"
+#include "U08/U08RespawnWidget.h"
 #include "U06/U06SparringArena.h"
 #include "EngineUtils.h"
 #include "U01AnimInstance.h"
@@ -197,6 +199,7 @@ void AU01PlayerController::PlayerTick(float DeltaTime)
     if (bActive) ReconcilePhysicalReleases();
     if (auto* ControlledCharacter = Cast<AU01Character>(GetPawn())) ControlledCharacter->SetControlLocked(bMotorLocked);
     if(PresentationPawn.Get()!=GetPawn()){ApplyPreferences();PresentationPawn=GetPawn();}
+    SyncU08RespawnOverlay();
 }
 
 void AU01PlayerController::UpdateCameraManager(float DeltaSeconds)
@@ -293,6 +296,11 @@ bool AU01PlayerController::ObservePhysicalKey(FKey Key, bool bDown,bool bChord)
         {
             if (IsSkillScreenOpen()) { CloseSkillScreen(); return true; }
             if (ControlState == EU01ControlState::Playing && !bMotorLocked && ReleaseGate.Allows(Key)) { ToggleSkillScreen(); return true; }
+        }
+        if (bNewPhysicalEdge && !bConsoleInput && AnimeMMORPG::U01::CanonicalKey(Key) == EKeys::I)
+        {
+            if (IsInventoryScreenOpen()) { CloseInventoryScreen(); return true; }
+            if (ControlState == EU01ControlState::Playing && !bMotorLocked && ReleaseGate.Allows(Key)) { ToggleInventoryScreen(); return true; }
         }
         // The preprocessor sees UMG clicks BEFORE Resume changes state. No UI click can become an attack.
         if(bNewPhysicalEdge && !bConsoleInput && ControlState==EU01ControlState::Playing && !bMotorLocked && ReleaseGate.Allows(Key))
@@ -520,6 +528,7 @@ void AU01PlayerController::LockControls(EU01ControlState NewState, const TCHAR* 
     FlushPressedKeys();
     bShowMouseCursor = true;
     if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
+    if (InventoryWidget && InventoryWidget->IsInViewport()) InventoryWidget->RemoveFromParent();
     if (MenuWidget)
     {
         MenuWidget->ShowMainMenu();
@@ -560,6 +569,7 @@ void AU01PlayerController::ResumePlaying()
     ReconcilePhysicalReleases();
     if (MenuWidget) MenuWidget->RemoveFromParent();
     if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
+    if (InventoryWidget && InventoryWidget->IsInViewport()) InventoryWidget->RemoveFromParent();
     FlushPressedKeys();
     ControlState = EU01ControlState::Playing;
     bMotorLocked = false;
@@ -833,6 +843,74 @@ void AU01PlayerController::CloseSkillScreen()
     if (!IsLocalPlayerController()) return;
     if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
     if (ControlState != EU01ControlState::Playing) ResumePlaying();
+}
+
+bool AU01PlayerController::IsInventoryScreenOpen() const
+{
+    return InventoryWidget && InventoryWidget->IsInViewport();
+}
+
+void AU01PlayerController::ToggleInventoryScreen()
+{
+    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer) return;
+    if (IsInventoryScreenOpen()) { CloseInventoryScreen(); return; }
+    if (ControlState != EU01ControlState::Playing) return;
+    if (!InventoryWidget) InventoryWidget = CreateWidget<UU08InventoryWidget>(this, UU08InventoryWidget::StaticClass());
+    if (!InventoryWidget) return;
+
+    QuarantineHeldKeys();
+    CancelRebind();
+    ControlState = EU01ControlState::Menu;
+    bMotorLocked = true;
+    if (auto* C = Cast<AU01Character>(GetPawn()))
+    {
+        C->SetControlLocked(true);
+        if (C->Combat) C->Combat->SetControlPlaying(false);
+    }
+    FlushPressedKeys();
+    bShowMouseCursor = true;
+    if (MenuWidget && MenuWidget->IsInViewport()) MenuWidget->RemoveFromParent();
+    if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
+    InventoryWidget->RefreshUI();
+    InventoryWidget->AddToPlayerScreen(112);
+    SetInputMode(FInputModeUIOnly().SetWidgetToFocus(InventoryWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+    if (auto* LP = GetLocalPlayer()) if (UGameViewportClient* Viewport = LP->ViewportClient.Get())
+    {
+        Viewport->SetMouseCaptureMode(EMouseCaptureMode::NoCapture);
+        Viewport->SetMouseLockMode(EMouseLockMode::DoNotLock);
+    }
+}
+
+void AU01PlayerController::CloseInventoryScreen()
+{
+    if (!IsLocalPlayerController()) return;
+    if (InventoryWidget && InventoryWidget->IsInViewport()) InventoryWidget->RemoveFromParent();
+    if (ControlState != EU01ControlState::Playing) ResumePlaying();
+}
+
+void AU01PlayerController::SyncU08RespawnOverlay()
+{
+    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer) return;
+    const auto* CurPawn = Cast<AU01Character>(GetPawn());
+    const bool bShouldShow = CurPawn && CurPawn->Progress && CurPawn->Progress->GetRespawnState().bAwaitingRespawn;
+    if (bShouldShow)
+    {
+        if (!RespawnWidget) RespawnWidget = CreateWidget<UU08RespawnWidget>(this, UU08RespawnWidget::StaticClass());
+        if (RespawnWidget && !RespawnWidget->IsInViewport())
+        {
+            if (SkillScreenWidget && SkillScreenWidget->IsInViewport()) SkillScreenWidget->RemoveFromParent();
+            if (InventoryWidget && InventoryWidget->IsInViewport()) InventoryWidget->RemoveFromParent();
+            bShowMouseCursor = true;
+            RespawnWidget->RefreshUI();
+            RespawnWidget->AddToPlayerScreen(120);
+            SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(RespawnWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+        }
+    }
+    else if (RespawnWidget && RespawnWidget->IsInViewport())
+    {
+        RespawnWidget->RemoveFromParent();
+        if (ControlState == EU01ControlState::Playing) ApplyPlayingInputMode();
+    }
 }
 
 void AU01PlayerController::ServerSparringAction_Implementation(uint8 ActionKind, uint8 RuleSet)

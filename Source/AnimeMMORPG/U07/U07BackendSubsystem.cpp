@@ -3,10 +3,14 @@
 #include "U01/U01Character.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
+#include "U02/U02VitalComponent.h"
+#include "U02/U02CollisionWorld.h"
 #include "U03/U03Encounter.h"
 #include "U06/U06KiemVuCatalog.h"
 #include "U06/U06CoXaCatalog.h"
 #include "U08/U08PlayerProgressComponent.h"
+#include "U08/U08PvEMonster.h"
+#include "U08/U08PvEWorldSubsystem.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
@@ -608,6 +612,7 @@ void UU07BackendSubsystem::ApplyReceiptToServerSession(APlayerController* PC, co
     if (!PC) return;
     FU07ServerPlayerSession* S = ServerSessions.Find(PC);
     if (!S) return;
+    if (Receipt.StateVersion < S->Snapshot.StateVersion) return;
 
     S->Snapshot.StateVersion = Receipt.StateVersion;
     S->Snapshot.BuildRevision = Receipt.BuildRevision;
@@ -1205,6 +1210,131 @@ void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
                 });
             }
         }
+        else if (Verb == TEXT("u08_move_player") && Args.Num() >= 6)
+        {
+            const FString CharName = Args[2];
+            const FVector Dest(FCString::Atod(*Args[3]), FCString::Atod(*Args[4]), FCString::Atod(*Args[5]));
+            for (const auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()))
+                    {
+                        Pawn->SetActorLocation(Dest, false, nullptr, ETeleportType::TeleportPhysics);
+                        if (auto* W = World->GetSubsystem<UU02CollisionWorld>()) W->RebaseResetSubject(Pawn);
+                        auto Ev = MakeShared<FJsonObject>();
+                        Ev->SetStringField(TEXT("event"), TEXT("U08PlayerMoved"));
+                        Ev->SetStringField(TEXT("seq"), Seq);
+                        Ev->SetStringField(TEXT("location"), Pawn->GetActorLocation().ToString());
+                        EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                    }
+                    break;
+                }
+            }
+        }
+        else if (Verb == TEXT("u08_attack_mob") && Args.Num() >= 5)
+        {
+            const FString CharName = Args[2];
+            const FString MobId = Args[3];
+            const int32 RawDmg = FCString::Atoi(*Args[4]);
+            AU01Character* Attacker = nullptr;
+            for (const auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    Attacker = Cast<AU01Character>(Pair.Key->GetPawn());
+                    break;
+                }
+            }
+            AU08PvEMonster* Mob = nullptr;
+            for (TActorIterator<AU08PvEMonster> It(World); It; ++It)
+            {
+                if (*It && It->MobSpawnId == MobId) { Mob = *It; break; }
+            }
+            if (Attacker && Mob && Mob->Vital)
+            {
+                AnimeMMORPG::U02::FHitCandidate Hit;
+                Hit.Id.Target = Mob->Vital->GetLife();
+                Hit.RawDamage = RawDmg;
+                Hit.TimestampSeconds = World->GetTimeSeconds();
+                const auto Res = Mob->Vital->ApplyResolvedModified(Hit, 1.0, 0.99, 1.0, 0.05, 0.0, Attacker);
+                auto Ev = MakeShared<FJsonObject>();
+                Ev->SetStringField(TEXT("event"), TEXT("U08MobDamaged"));
+                Ev->SetStringField(TEXT("seq"), Seq);
+                Ev->SetStringField(TEXT("mob_spawn_id"), MobId);
+                Ev->SetNumberField(TEXT("hp_after"), Res.AfterHP);
+                Ev->SetBoolField(TEXT("died"), Res.bDied);
+                EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+            }
+        }
+        else if (Verb == TEXT("u08_fill_bag") && Args.Num() >= 4)
+        {
+            const FString CharName = Args[2];
+            const int32 TargetBag = FMath::Clamp(FCString::Atoi(*Args[3]), 1, 80);
+            for (auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    int32 CurrentBag = 0;
+                    for (const auto& It : Pair.Value.Snapshot.Items)
+                        if (It.Container == TEXT("bag")) ++CurrentBag;
+                    const int32 Need = FMath::Max(0, TargetBag - CurrentBag);
+                    if (Need > 0)
+                    {
+                        FU07TransactionRequest Req;
+                        Req.IdempotencyKey = FString::Printf(TEXT("u08:e2e:fillbag:%s:v:%d:%d"), *Pair.Value.Snapshot.CharacterId, Pair.Value.Snapshot.StateVersion, Need);
+                        Req.CharacterId = Pair.Value.Snapshot.CharacterId;
+                        Req.LeaseId = Pair.Value.Lease.LeaseId;
+                        Req.LeaseEpoch = Pair.Value.Lease.LeaseEpoch;
+                        Req.TxType = TEXT("reward_grant");
+                        Req.Reason = TEXT("u08_e2e_bag_fill_probe");
+                        for (int32 I = 0; I < Need; ++I)
+                            Req.Operations.Add(FU07TransactionOp::MakeGrantItem(TEXT("EQ_HEAD_01"), 1, false, false));
+                        TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
+                        TWeakObjectPtr<APlayerController> WeakPC(Cast<APlayerController>(Pair.Key.Get()));
+                        CommitServerTransaction(Req, [WeakThis, WeakPC, Seq](bool bOk, const FU07TransactionReceipt& Rec, const FU07ApiError& Err)
+                        {
+                            if (bOk && WeakThis.IsValid() && WeakPC.IsValid())
+                                WeakThis->ApplyReceiptToServerSession(WeakPC.Get(), Rec, true);
+                            if (WeakThis.IsValid())
+                            {
+                                auto Ev = MakeShared<FJsonObject>();
+                                Ev->SetStringField(TEXT("event"), TEXT("U08BagFilled"));
+                                Ev->SetStringField(TEXT("seq"), Seq);
+                                Ev->SetBoolField(TEXT("ok"), bOk);
+                                if (!bOk) Ev->SetStringField(TEXT("code"), Err.Code);
+                                WeakThis->EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                            }
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+        else if (Verb == TEXT("u08_kill_player") && Args.Num() >= 3)
+        {
+            const FString CharName = Args[2];
+            for (const auto& Pair : ServerSessions)
+            {
+                if (Pair.Key.IsValid() && Pair.Value.bHydrated && Pair.Value.Snapshot.Name.Equals(CharName, ESearchCase::IgnoreCase))
+                {
+                    if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()); Pawn && Pawn->Vital)
+                    {
+                        AnimeMMORPG::U02::FHitCandidate Lethal;
+                        Lethal.Id.Target = Pawn->Vital->GetLife();
+                        Lethal.RawDamage = 99999;
+                        Lethal.TimestampSeconds = World->GetTimeSeconds();
+                        const auto Res = Pawn->Vital->ApplyResolvedModified(Lethal, 1.0, 0.99, 1.0, 0.05, 0.0, nullptr);
+                        auto Ev = MakeShared<FJsonObject>();
+                        Ev->SetStringField(TEXT("event"), TEXT("U08PlayerKilled"));
+                        Ev->SetStringField(TEXT("seq"), Seq);
+                        Ev->SetBoolField(TEXT("died"), Res.bDied);
+                        EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+                    }
+                    break;
+                }
+            }
+        }
         return;
     }
 
@@ -1343,6 +1473,119 @@ void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
             }
         }
         EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+    }
+    else if (Verb == TEXT("u08_status") && LocalPC)
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("U08ClientStatus"));
+        Ev->SetStringField(TEXT("seq"), Seq);
+        Ev->SetStringField(TEXT("world"), World->GetMapName());
+        if (const auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()))
+        {
+            Ev->SetBoolField(TEXT("has_pawn"), true);
+            Ev->SetStringField(TEXT("location"), Pawn->GetActorLocation().ToString());
+            if (Pawn->Vital)
+            {
+                Ev->SetNumberField(TEXT("hp"), Pawn->Vital->GetSnapshot().HP);
+                Ev->SetNumberField(TEXT("max_hp"), Pawn->Vital->GetSnapshot().MaxHP);
+                Ev->SetBoolField(TEXT("dead"), Pawn->Vital->GetSnapshot().bDead);
+            }
+            if (Pawn->Combat)
+            {
+                Ev->SetBoolField(TEXT("in_safe_zone"), Pawn->Combat->GetU06Loadout().bInSafeZone);
+            }
+            if (Pawn->Progress)
+            {
+                const auto& S = Pawn->Progress->GetSummary();
+                Ev->SetBoolField(TEXT("hydrated"), S.bHydrated);
+                Ev->SetNumberField(TEXT("level"), S.Level);
+                Ev->SetNumberField(TEXT("xp"), S.XP);
+                Ev->SetNumberField(TEXT("sp"), S.SkillPointsUnspent);
+                Ev->SetNumberField(TEXT("gold"), static_cast<double>(S.GoldBalance));
+                Ev->SetNumberField(TEXT("state_version"), S.StateVersion);
+                Ev->SetStringField(TEXT("respawn_anchor"), S.RespawnAnchorId);
+                Ev->SetNumberField(TEXT("bag_count"), Pawn->Progress->CountItemsInContainer(TEXT("bag")));
+                Ev->SetNumberField(TEXT("equipped_count"), Pawn->Progress->CountItemsInContainer(TEXT("equipped")));
+                Ev->SetNumberField(TEXT("bank_count"), Pawn->Progress->CountItemsInContainer(TEXT("bank")));
+                Ev->SetNumberField(TEXT("overflow_count"), Pawn->Progress->CountItemsInContainer(TEXT("reward_overflow")));
+                Ev->SetBoolField(TEXT("awaiting_respawn"), Pawn->Progress->GetRespawnState().bAwaitingRespawn);
+                Ev->SetNumberField(TEXT("error_seq"), Pawn->Progress->GetLastErrorBanner().Sequence);
+                Ev->SetStringField(TEXT("error_code"), Pawn->Progress->GetLastErrorBanner().ErrorCode);
+                Ev->SetStringField(TEXT("error_msg"), Pawn->Progress->GetLastErrorBanner().Message);
+                auto RanksObj = MakeShared<FJsonObject>();
+                for (const auto& R : Pawn->Progress->GetSkillRanks())
+                    RanksObj->SetNumberField(FString::FromInt(R.SkillCode), R.Rank);
+                Ev->SetObjectField(TEXT("skill_ranks"), RanksObj);
+            }
+        }
+        else
+        {
+            Ev->SetBoolField(TEXT("has_pawn"), false);
+        }
+        EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+    }
+    else if (Verb == TEXT("u08_interact") && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+            Pawn->Progress->RequestInteract();
+    }
+    else if (Verb == TEXT("u08_respawn") && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+            Pawn->Progress->RequestRespawn();
+    }
+    else if (Verb == TEXT("u08_upgrade_skill") && Args.Num() >= 3 && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+            Pawn->Progress->RequestUpgradeSkill(FCString::Atoi(*Args[2]));
+    }
+    else if (Verb == TEXT("u08_respec") && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+            Pawn->Progress->RequestRespecSkills();
+    }
+    else if (Verb == TEXT("u08_move_bag_to_bank") && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+        {
+            for (const auto& It : Pawn->Progress->GetItems())
+            {
+                if (It.Container == TEXT("bag"))
+                {
+                    Pawn->Progress->RequestMoveItem(It.ItemInstanceId, TEXT("bank"), -1);
+                    break;
+                }
+            }
+        }
+    }
+    else if (Verb == TEXT("u08_claim_overflow") && Args.Num() >= 3 && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+        {
+            for (const auto& It : Pawn->Progress->GetItems())
+            {
+                if (It.Container == TEXT("reward_overflow") && It.ItemDefId == Args[2])
+                {
+                    Pawn->Progress->RequestClaimOverflowItem(It.ItemInstanceId);
+                    break;
+                }
+            }
+        }
+    }
+    else if (Verb == TEXT("u08_equip") && Args.Num() >= 4 && LocalPC)
+    {
+        if (auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()); Pawn && Pawn->Progress)
+        {
+            const int32 Slot = FCString::Atoi(*Args[3]);
+            for (const auto& It : Pawn->Progress->GetItems())
+            {
+                if (It.Container == TEXT("bag") && It.ItemDefId == Args[2])
+                {
+                    Pawn->Progress->RequestEquipItem(It.ItemInstanceId, Slot);
+                    break;
+                }
+            }
+        }
     }
 #endif
 }

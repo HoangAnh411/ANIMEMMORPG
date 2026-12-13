@@ -6,6 +6,8 @@
 #include "U01/U01Character.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
+#include "U08/U08PlayerProgressComponent.h"
+#include "U08/U08PvETypes.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Border.h"
 #include "Components/Button.h"
@@ -203,6 +205,19 @@ TSharedRef<SWidget> UU06SkillScreenWidget::RebuildWidget()
     StagingBtn->OnClicked.AddDynamic(this, &UU06SkillScreenWidget::SparringStagingClicked);
     SparBox->AddChildToVerticalBox(StagingBtn)->SetPadding(FMargin(0, 2, 0, 2));
 
+    // U08.03 Skill Rank Upgrade (1->3) & Safe Zone Free Respec strip (auto-hidden when not hydrated)
+    UVerticalBox* U08Box = WidgetTree->ConstructWidget<UVerticalBox>();
+    U08UpgradePanel = U08Box;
+    SlotCol->AddChildToVerticalBox(U08Box)->SetPadding(FMargin(0, 8, 0, 0));
+    U08SkillRankLabel = MakeLabel(TEXT("Nâng bậc PvE (1-3):"), 11, FLinearColor(0.70f, 1.f, 0.80f));
+    U08Box->AddChildToVerticalBox(U08SkillRankLabel)->SetPadding(FMargin(0, 0, 0, 4));
+    U08UpgradeBtn = MakeButton(TEXT("Nâng bậc kỹ năng đang xem (+1 · tốn 1 SP)"), nullptr, 11);
+    U08UpgradeBtn->OnClicked.AddDynamic(this, &UU06SkillScreenWidget::U08UpgradeSkillClicked);
+    U08Box->AddChildToVerticalBox(U08UpgradeBtn)->SetPadding(FMargin(0, 2, 0, 2));
+    U08RespecBtn = MakeButton(TEXT("Phân lại điểm miễn phí (Khu An Toàn)"), nullptr, 11);
+    U08RespecBtn->OnClicked.AddDynamic(this, &UU06SkillScreenWidget::U08RespecSkillsClicked);
+    U08Box->AddChildToVerticalBox(U08RespecBtn)->SetPadding(FMargin(0, 2, 0, 2));
+
     // Column 3: Authority Tooltip panel
     UBorder* TipBorder = WidgetTree->ConstructWidget<UBorder>();
     TipBorder->SetBrushColor(FLinearColor(0.05f, 0.07f, 0.11f, 0.95f));
@@ -313,6 +328,11 @@ FString UU06SkillScreenWidget::GetSelectedTooltipText() const
     return FSkillTooltipFormatter::FormatPlainText(Data);
 }
 
+FString UU06SkillScreenWidget::GetU08SkillRankStatusText() const
+{
+    return U08SkillRankLabel ? U08SkillRankLabel->GetText().ToString() : FString();
+}
+
 void UU06SkillScreenWidget::RefreshUI()
 {
     if (!HeaderStatus) return;
@@ -387,6 +407,11 @@ void UU06SkillScreenWidget::RefreshUI()
     }
 
     // Pool buttons
+    const AU01PlayerController* OwnerPC = Cast<AU01PlayerController>(GetOwningPlayer());
+    const AU01Character* OwnerPawn = OwnerPC ? Cast<AU01Character>(OwnerPC->GetPawn()) : nullptr;
+    const UU08PlayerProgressComponent* OwnerProg = (OwnerPawn && OwnerPawn->Progress && OwnerPawn->Progress->GetSummary().bHydrated)
+        ? OwnerPawn->Progress.Get() : nullptr;
+
     for (int32 I = 0; I < PoolButtons.Num(); ++I)
     {
         const bool bValid = PoolSkills.IsValidIndex(I);
@@ -398,9 +423,12 @@ void UU06SkillScreenWidget::RefreshUI()
         const FString SlotBadge = EquippedSlot != INDEX_NONE
             ? FString::Printf(TEXT("[%s] "), *SlotKeyDisplay(EquippedSlot))
             : TEXT("[Dự bị] ");
+        const FString RankBadge = OwnerProg
+            ? FString::Printf(TEXT("[B%d] "), OwnerProg->GetSkillRankForCode(static_cast<int32>(Code)))
+            : TEXT("");
         const FString SpecMark = (Def && Def->Spec != ESpecTag::Base) ? TEXT("* ") : TEXT("");
-        PoolLabels[I]->SetText(FText::FromString(FString::Printf(TEXT("%s%s%s (En %.0f%s · CD %.1fs)"),
-            *SlotBadge, *SpecMark, Def ? *Def->DisplayName : *PoolSkills[I].Name.ToString(),
+        PoolLabels[I]->SetText(FText::FromString(FString::Printf(TEXT("%s%s%s%s (En %.0f%s · CD %.1fs)"),
+            *SlotBadge, *RankBadge, *SpecMark, Def ? *Def->DisplayName : *PoolSkills[I].Name.ToString(),
             Def ? Def->EnergyCost : 0.,
             (Def && Def->AmmoCost > 0) ? *FString::Printf(TEXT(" · %d đạn"), Def->AmmoCost) : TEXT(""),
             Def ? Def->ResolveForRuleSet(Rule).Cooldown : 0.)));
@@ -412,8 +440,38 @@ void UU06SkillScreenWidget::RefreshUI()
         const uint32 Code = DraftSlots.IsValidIndex(I) ? DraftSlots[I] : 0;
         const FSkillDefinition* Def = Reg.FindByCode(Code);
         const TCHAR* SlotMarker = (I == SelectedSlotIndex) ? TEXT(">> ") : TEXT("   ");
-        SlotLabels[I]->SetText(FText::FromString(FString::Printf(TEXT("%sÔ %d [%s]: %s"),
-            SlotMarker, I + 1, *SlotKeyDisplay(I), Def ? *Def->DisplayName : TEXT("(Trống)"))));
+        const FString RankSuffix = (OwnerProg && Code != 0)
+            ? FString::Printf(TEXT(" [Bậc %d/3]"), OwnerProg->GetSkillRankForCode(static_cast<int32>(Code)))
+            : TEXT("");
+        SlotLabels[I]->SetText(FText::FromString(FString::Printf(TEXT("%sÔ %d [%s]: %s%s"),
+            SlotMarker, I + 1, *SlotKeyDisplay(I), Def ? *Def->DisplayName : TEXT("(Trống)"), *RankSuffix)));
+    }
+
+    // U08.03 Skill Upgrade & Free Respec panel
+    if (U08UpgradePanel)
+    {
+        if (OwnerProg)
+        {
+            U08UpgradePanel->SetVisibility(ESlateVisibility::Visible);
+            const auto& Sum = OwnerProg->GetSummary();
+            const uint32 TargetCode = InspectedSkillCode != 0 ? InspectedSkillCode : (DraftSlots.IsValidIndex(SelectedSlotIndex) ? DraftSlots[SelectedSlotIndex] : 0u);
+            const int32 CurRank = TargetCode != 0 ? OwnerProg->GetSkillRankForCode(static_cast<int32>(TargetCode)) : 1;
+            const int32 PvEBonusPct = (CurRank - 1) * 12;
+            if (U08SkillRankLabel)
+            {
+                U08SkillRankLabel->SetText(FText::FromString(FString::Printf(
+                    TEXT("U08 Cấp %d | Điểm kỹ năng (SP): %d\nKỹ năng đang xem: Bậc %d/3 (+%d%% PvE · 0%% vào PvP)"),
+                    Sum.Level, Sum.SkillPointsUnspent, CurRank, PvEBonusPct)));
+            }
+            if (ServerNoticeLabel && OwnerProg->GetLastErrorBanner().Sequence > 0 && LocalHint.IsEmpty() && (!OwnerPawn->Combat || OwnerPawn->Combat->GetU06Loadout().LastNotice.IsEmpty()))
+            {
+                ServerNoticeLabel->SetText(FText::FromString(OwnerProg->GetLastErrorBanner().Message));
+            }
+        }
+        else
+        {
+            U08UpgradePanel->SetVisibility(ESlateVisibility::Collapsed);
+        }
     }
 
     // Sparring arena panel
@@ -561,4 +619,34 @@ void UU06SkillScreenWidget::SparringStartRoundClicked()
 void UU06SkillScreenWidget::SparringStagingClicked()
 {
     if (auto* PC = Cast<AU01PlayerController>(GetOwningPlayer())) PC->ServerSparringAction(2, 0);
+}
+void UU06SkillScreenWidget::TriggerUpgradeInspectedSkill() { U08UpgradeSkillClicked(); }
+void UU06SkillScreenWidget::TriggerRespecSkills() { U08RespecSkillsClicked(); }
+void UU06SkillScreenWidget::U08UpgradeSkillClicked()
+{
+    if (auto* PC = Cast<AU01PlayerController>(GetOwningPlayer()))
+    {
+        if (auto* P = Cast<AU01Character>(PC->GetPawn()); P && P->Progress)
+        {
+            const uint32 Code = InspectedSkillCode != 0 ? InspectedSkillCode : (DraftSlots.IsValidIndex(SelectedSlotIndex) ? DraftSlots[SelectedSlotIndex] : 0u);
+            if (Code != 0)
+            {
+                LocalHint.Empty();
+                P->Progress->RequestUpgradeSkill(static_cast<int32>(Code));
+            }
+        }
+    }
+    RefreshUI();
+}
+void UU06SkillScreenWidget::U08RespecSkillsClicked()
+{
+    if (auto* PC = Cast<AU01PlayerController>(GetOwningPlayer()))
+    {
+        if (auto* P = Cast<AU01Character>(PC->GetPawn()); P && P->Progress)
+        {
+            LocalHint.Empty();
+            P->Progress->RequestRespecSkills();
+        }
+    }
+    RefreshUI();
 }

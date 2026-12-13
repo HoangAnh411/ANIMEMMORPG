@@ -708,7 +708,7 @@ bool UU08PvEWorldSubsystem::TryPickupLootDrop(AU01Character* Pawn, AU08LootDropA
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("loot_pickup");
+            Req.TxType = TEXT("composite");
             Req.Reason = FString::Printf(TEXT("u08_pickup_%s"), *Drop->MobSpawnId);
             Req.Operations = Ops;
 
@@ -787,7 +787,7 @@ bool UU08PvEWorldSubsystem::TryActivateCheckpoint(AU01Character* Pawn, AU08Check
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("checkpoint_update");
+            Req.TxType = TEXT("respawn_update");
             Req.Reason = FString::Printf(TEXT("u08_checkpoint_%s"), *Checkpoint->AnchorId);
             Req.Operations = Ops;
 
@@ -860,7 +860,7 @@ bool UU08PvEWorldSubsystem::HandleUpgradeSkill(AU01Character* Pawn, int32 SkillC
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("skill_upgrade");
+            Req.TxType = TEXT("build_switch");
             Req.Reason = FString::Printf(TEXT("u08_upgrade_%d"), SkillCode);
             Req.Operations = Ops;
 
@@ -919,7 +919,7 @@ bool UU08PvEWorldSubsystem::HandleRespecSkills(AU01Character* Pawn)
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("skill_upgrade");
+            Req.TxType = TEXT("build_switch");
             Req.Reason = TEXT("u08_free_respec_safe_zone");
             Req.Operations = Ops;
 
@@ -970,7 +970,7 @@ bool UU08PvEWorldSubsystem::HandleEquipItem(AU01Character* Pawn, const FString& 
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("inventory_move");
+            Req.TxType = TEXT("item_move");
             Req.Reason = TEXT("u08_equip_item");
             Req.Operations = Ops;
 
@@ -1006,8 +1006,30 @@ bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& I
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || ItemInstanceId.IsEmpty()) return false;
     RegisterPlayerPawn(Pawn);
 
+    int32 ResolvedSlot = TargetSlotIndex;
+    if (ResolvedSlot < 0 && (TargetContainer == TEXT("bag") || TargetContainer == TEXT("bank")))
+    {
+        const int32 Cap = (TargetContainer == TEXT("bank")) ? U08BankMaxSlots : U08BagMaxSlots;
+        TSet<int32> Used;
+        for (const auto& It : Pawn->Progress->GetItems())
+        {
+            if (It.Container == TargetContainer && It.bHasSlotIndex && It.SlotIndex >= 0)
+                Used.Add(It.SlotIndex);
+        }
+        ResolvedSlot = INDEX_NONE;
+        for (int32 S = 0; S < Cap; ++S)
+        {
+            if (!Used.Contains(S)) { ResolvedSlot = S; break; }
+        }
+        if (ResolvedSlot == INDEX_NONE)
+        {
+            Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_INVENTORY_FULL"), FString(), EErrorSeverity::Error);
+            return false;
+        }
+    }
+
     TArray<FU07TransactionOp> Ops;
-    Ops.Add(FU07TransactionOp::MakeMoveItem(ItemInstanceId, TargetContainer, TargetSlotIndex));
+    Ops.Add(FU07TransactionOp::MakeMoveItem(ItemInstanceId, TargetContainer, ResolvedSlot));
 
     if (UU07BackendSubsystem* U07 = GetActiveU07Backend(GetWorld()))
     {
@@ -1017,11 +1039,11 @@ bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& I
         {
             FU07TransactionRequest Req;
             Req.IdempotencyKey = FString::Printf(TEXT("move:%s:to:%s:%d:v:%d:char:%s"),
-                *ItemInstanceId, *TargetContainer, TargetSlotIndex, Sess->Snapshot.StateVersion, *Sess->Snapshot.CharacterId);
+                *ItemInstanceId, *TargetContainer, ResolvedSlot, Sess->Snapshot.StateVersion, *Sess->Snapshot.CharacterId);
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("inventory_move");
+            Req.TxType = TEXT("item_move");
             Req.Reason = TEXT("u08_move_item");
             Req.Operations = Ops;
 
@@ -1072,7 +1094,7 @@ bool UU08PvEWorldSubsystem::HandleClaimOverflowItem(AU01Character* Pawn, const F
             Req.CharacterId = Sess->Snapshot.CharacterId;
             Req.LeaseId = Sess->Lease.LeaseId;
             Req.LeaseEpoch = Sess->Lease.LeaseEpoch;
-            Req.TxType = TEXT("inventory_move");
+            Req.TxType = TEXT("item_move");
             Req.Reason = TEXT("u08_claim_overflow");
             Req.Operations = Ops;
 

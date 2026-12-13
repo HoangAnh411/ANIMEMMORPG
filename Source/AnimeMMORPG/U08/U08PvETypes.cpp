@@ -251,7 +251,7 @@ FString FormatUserErrorMessage(
         Base = TEXT("[THIEU DIEU KIEN] Không đủ điểm kỹ năng chưa sử dụng (cần ít nhất 1 SP).");
     else if (ErrorCode == TEXT("ERR_SKILL_MAX_RANK"))
         Base = TEXT("[THIEU DIEU KIEN] Kỹ năng đã đạt bậc tối đa (3/3).");
-    else if (ErrorCode == TEXT("ERR_NOT_IN_SAFE_ZONE"))
+    else if (ErrorCode == TEXT("ERR_NOT_IN_SAFE_ZONE") || ErrorCode == TEXT("ERR_SAFE_ZONE_REQUIRED"))
         Base = TEXT("[THIEU DIEU KIEN] Cần đứng trong Khu An Toàn để thực hiện thao tác này.");
     else if (ErrorCode == TEXT("ERR_IN_COMBAT"))
         Base = TEXT("[THIEU DIEU KIEN] Không thể thực hiện khi đang trong chiến đấu (chờ đủ 10 giây ngoài giao tranh).");
@@ -265,7 +265,7 @@ FString FormatUserErrorMessage(
         Base = TEXT("[NGOAI TAM 30m] Mục tiêu bị hạ ngoài phạm vi 30 m nên không được chia sẻ tiến độ.");
     else if (ErrorCode == TEXT("ERR_NETWORK") || ErrorCode == TEXT("ERR_SERVER_DISCONNECTED"))
         Base = TEXT("[MAT KET NOI] Mất kết nối tới máy chủ / Backend tạm gián đoạn. Tiến trình đã lưu an toàn — bấm Thử lại hoặc Về màn hình Đăng nhập.");
-    else if (ErrorCode == TEXT("ERR_LEASE_FENCED") || ErrorCode == TEXT("ERR_LEASE_EXPIRED") || ErrorCode == TEXT("ERR_SESSION_EXPIRED"))
+    else if (ErrorCode == TEXT("ERR_LEASE_FENCED") || ErrorCode == TEXT("ERR_LEASE_EXPIRED") || ErrorCode == TEXT("ERR_SESSION_EXPIRED") || ErrorCode == TEXT("ERR_UNAUTHORIZED"))
         Base = TEXT("[MAT KET NOI] Phiên đăng nhập hoặc phiên nhân vật đã hết hạn. Vui lòng quay lại màn hình Đăng nhập.");
     else if (ErrorCode == TEXT("ERR_CHARACTER_ALREADY_ACTIVE"))
         Base = TEXT("[THIEU DIEU KIEN] Nhân vật đang hoạt động ở một phiên khác.");

@@ -88,6 +88,12 @@ public:
     UFUNCTION(BlueprintCallable, Category="U06") void ToggleSkillScreen();
     UFUNCTION(BlueprintCallable, Category="U06") void CloseSkillScreen();
     bool IsSkillScreenOpen() const;
+    UFUNCTION(BlueprintCallable, Category="U08") void ToggleInventoryScreen();
+    UFUNCTION(BlueprintCallable, Category="U08") void CloseInventoryScreen();
+    bool IsInventoryScreenOpen() const;
+    class UU08InventoryWidget* GetInventoryWidget() const { return InventoryWidget; }
+    class UU06SkillScreenWidget* GetSkillScreenWidget() const { return SkillScreenWidget; }
+    class UU08RespawnWidget* GetRespawnWidget() const { return RespawnWidget; }
     UFUNCTION(Server, Reliable) void ServerSparringAction(uint8 ActionKind, uint8 RuleSet);
 private:
     friend struct FU04R1InputAccess;
@@ -102,6 +108,9 @@ private:
     void UpdateEncounterInformation();
     UPROPERTY(Transient) TObjectPtr<UU01Menu> MenuWidget;
     UPROPERTY(Transient) TObjectPtr<class UU06SkillScreenWidget> SkillScreenWidget;
+    UPROPERTY(Transient) TObjectPtr<class UU08InventoryWidget> InventoryWidget;
+    UPROPERTY(Transient) TObjectPtr<class UU08RespawnWidget> RespawnWidget;
+    void SyncU08RespawnOverlay();
     UPROPERTY(Transient) TObjectPtr<UU01SettingsSubsystem> Settings;
     AnimeMMORPG::U06::FExtendedPreferences ExtendedPrefs;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> LocalMapping;
