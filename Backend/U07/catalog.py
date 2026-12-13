@@ -1,4 +1,4 @@
-"""Read-only static design catalog validator synced with Docs/U07/catalog_manifest_v1.json."""
+"""Read-only static design catalog validator synced with Docs/U08/catalog_manifest_v2.json (100% v1 compatible)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,9 @@ class StaticCatalog:
 
     def __init__(self, manifest_path: Optional[pathlib.Path] = None) -> None:
         if manifest_path is None:
-            manifest_path = pathlib.Path(__file__).resolve().parent / "catalog_manifest_v1.json"
+            base_dir = pathlib.Path(__file__).resolve().parent
+            v2_path = base_dir / "catalog_manifest_v2.json"
+            manifest_path = v2_path if v2_path.is_file() else (base_dir / "catalog_manifest_v1.json")
         self.manifest_path = pathlib.Path(manifest_path)
         self.raw: dict[str, Any] = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         self.manifest_version: int = int(self.raw["manifest_version"])
@@ -28,12 +30,25 @@ class StaticCatalog:
         self.containers: dict[str, dict[str, Any]] = dict(self.raw["containers"])
         self.appearance_bounds: dict[str, Any] = dict(self.raw["appearance_bounds"])
         self.progression: dict[str, Any] = dict(self.raw["progression"])
+        self.skill_upgrade_rules: dict[str, Any] = dict(
+            self.progression.get(
+                "skill_upgrade_rules",
+                {
+                    "default_rank": 1,
+                    "max_rank": 3,
+                    "point_cost_per_rank": 1,
+                    "allow_free_respec": True,
+                    "pve_only_rank_scaling": True,
+                },
+            )
+        )
         self.respawn_anchors: dict[str, dict[str, Any]] = dict(self.raw["respawn_anchors"])
         self.professions: dict[int, dict[str, Any]] = {
             int(k): v for k, v in self.raw["professions"].items()
         }
         self.item_definitions: dict[str, dict[str, Any]] = dict(self.raw["item_definitions"])
         self.quest_definitions: dict[str, dict[str, Any]] = dict(self.raw.get("quest_definitions", {}))
+        self.monster_archetypes: dict[str, dict[str, Any]] = dict(self.raw.get("monster_archetypes", {}))
 
     def validate_username(self, username: Any) -> tuple[str, str]:
         if not isinstance(username, str):
@@ -85,6 +100,17 @@ class StaticCatalog:
         for rep in spec["replacements"]:
             pool.discard(int(rep["replaces_code"]))
             pool.add(int(rep["code"]))
+        return pool
+
+    def upgradeable_skill_pool(self, profession: int) -> set[int]:
+        prof = self.professions[profession]
+        pool = {int(s["code"]) for s in prof["base_skills"]}
+        for spec in prof["specs"].values():
+            for rep in spec["replacements"]:
+                pool.add(int(rep["code"]))
+        basic = prof.get("basic_attack_excluded_from_slots")
+        if isinstance(basic, dict) and "code" in basic:
+            pool.discard(int(basic["code"]))
         return pool
 
     def default_slots(self, profession: int, spec_tag: int = 0) -> list[int]:

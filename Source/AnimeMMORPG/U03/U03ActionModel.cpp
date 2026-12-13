@@ -539,7 +539,7 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         const auto* RawDef=SlotId.IsValid()?SkillRegistry.FindByCode(SlotId.Code):nullptr;
         if(!RawDef||!RawDef->IsValid())return EAdmission::Unsupported;
         const bool bTagEnhance=RawDef->TagEnhancement.bEnabled&&EffectContainer.HasTag(RawDef->TagEnhancement.ConsumeTag,Now);
-        const auto Resolved=RawDef->ResolveForCast(LoadoutState.RuleSet,bTagEnhance);
+        const auto Resolved=RawDef->ResolveForCast(LoadoutState.RuleSet,bTagEnhance,GetEffectiveSkillRank(RawDef->Id.Code));
         if(!Resolved.Policy.bAllowAirborne&&(!bGrounded||!C.bGrounded))return EAdmission::Locked;
         if(AmmoState.bReloading&&!Resolved.Policy.bCanCancelReload)return EAdmission::Busy;
         if(Action)
@@ -606,7 +606,19 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
     const EAction Id=I.Command==ECommand::Q?EAction::Q:EAction::E;
     const EAdmission Can=Resource.CanSpend(Definition(Id),Now);
     if(Can!=EAdmission::Accepted) return Can;
-    Resource.Spend(Definition(Id),Now); ClearPending();GraceEnd=0;Start(Id,Now,I.AimYaw); return EAdmission::Accepted;
+    Resource.Spend(Definition(Id),Now); ClearPending();GraceEnd=0;
+    const uint32 LegacyCode = (Id == EAction::Q) ? 4001u : 4002u;
+    const int32 LegacyRank = GetEffectiveSkillRank(LegacyCode);
+    if (LegacyRank > 1 && LoadoutState.RuleSet == U06::ERuleSet::PvE)
+    {
+        if (const auto* RawDef = SkillRegistry.FindByCode(LegacyCode))
+        {
+            const auto Resolved = RawDef->ResolveForCast(LoadoutState.RuleSet, false, LegacyRank);
+            StartSkill(Resolved, Now, I.AimYaw, I.AimPitch, Id == EAction::Q ? 0 : 1, I.Direction);
+            return EAdmission::Accepted;
+        }
+    }
+    Start(Id,Now,I.AimYaw); return EAdmission::Accepted;
 }
 TArray<FAdmissionResult> FTimelineModel::SubmitBatch(TArray<FCombatIntent> Batch,const FAdmissionContext& C,ITimelineResolver& Resolver)
 {

@@ -6,6 +6,7 @@
 #include "U03/U03Encounter.h"
 #include "U06/U06KiemVuCatalog.h"
 #include "U06/U06CoXaCatalog.h"
+#include "U08/U08PlayerProgressComponent.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
@@ -596,6 +597,45 @@ const FU07ServerPlayerSession* UU07BackendSubsystem::FindServerSession(const ACo
     return ServerSessions.Find(const_cast<AController*>(Controller));
 }
 
+FU07ServerPlayerSession* UU07BackendSubsystem::FindMutableServerSession(AController* Controller)
+{
+    if (!Controller) return nullptr;
+    return ServerSessions.Find(Controller);
+}
+
+void UU07BackendSubsystem::ApplyReceiptToServerSession(APlayerController* PC, const FU07TransactionReceipt& Receipt, bool bKeepHealthRatio)
+{
+    if (!PC) return;
+    FU07ServerPlayerSession* S = ServerSessions.Find(PC);
+    if (!S) return;
+
+    S->Snapshot.StateVersion = Receipt.StateVersion;
+    S->Snapshot.BuildRevision = Receipt.BuildRevision;
+    S->Snapshot.Level = Receipt.Level;
+    S->Snapshot.XP = Receipt.XP;
+    S->Snapshot.SkillPointsUnspent = Receipt.SkillPointsUnspent;
+    S->Snapshot.Wallets = Receipt.Wallets;
+    if (Receipt.bHasSkillRanks) S->Snapshot.SkillRanks = Receipt.SkillRanks;
+    if (Receipt.bHasRespawn)
+    {
+        S->Snapshot.RespawnMap = Receipt.RespawnMap;
+        S->Snapshot.RespawnAnchorId = Receipt.RespawnAnchorId;
+        S->Snapshot.bHasLastSafePos = Receipt.bHasLastSafePos;
+        S->Snapshot.LastSafePosCm = Receipt.LastSafePosCm;
+        S->Snapshot.LastSafeYaw = Receipt.LastSafeYaw;
+    }
+    if (Receipt.bHasItems) S->Snapshot.Items = Receipt.Items;
+    if (Receipt.bHasQuests) S->Snapshot.Quests = Receipt.Quests;
+    S->HighestCommittedBuildRevision = FMath::Max(S->HighestCommittedBuildRevision, Receipt.BuildRevision);
+
+    if (auto* Pawn = Cast<AU01Character>(PC->GetPawn()))
+    {
+        Pawn->SetU07CharacterIdentity(S->Snapshot.ToRepIdentity());
+        if (Pawn->Progress)
+            Pawn->Progress->HydrateFromSnapshot(S->Snapshot, Pawn->Progress->GetSummary().bPvEMode, bKeepHealthRatio);
+    }
+}
+
 void UU07BackendSubsystem::BeginServerClaimForPlayer(AU03EncounterGameMode* GameMode, APlayerController* NewPlayer)
 {
     if (!IsServerPersistenceEnabled() || !GameMode || !NewPlayer) return;
@@ -871,12 +911,8 @@ void UU07BackendSubsystem::HandleServerPawnBuildSwitch(
                     S->Snapshot.Profession = static_cast<uint8>(NewProf);
                     S->Snapshot.SpecTag = static_cast<uint8>(NewSpec);
                     S->Snapshot.SlotCodes = SlotCodes;
-                    S->Snapshot.BuildRevision = Receipt.BuildRevision;
-                    S->Snapshot.StateVersion = Receipt.StateVersion;
-                    S->HighestCommittedBuildRevision = FMath::Max(S->HighestCommittedBuildRevision, Receipt.BuildRevision);
-                    if (auto* Pawn = Cast<AU01Character>(WeakPC->GetPawn()))
-                        Pawn->SetU07CharacterIdentity(S->Snapshot.ToRepIdentity());
                 }
+                Self->ApplyReceiptToServerSession(WeakPC.Get(), Receipt, true);
             }
             auto Ev = MakeShared<FJsonObject>();
             Ev->SetStringField(TEXT("event"), TEXT("BuildPersisted"));
@@ -983,17 +1019,7 @@ void UU07BackendSubsystem::CommitServerRewardGrant(
 #endif
             if (bOk && WeakPC.IsValid())
             {
-                if (FU07ServerPlayerSession* S = Self->ServerSessions.Find(WeakPC.Get()))
-                {
-                    S->Snapshot.StateVersion = Receipt.StateVersion;
-                    S->Snapshot.BuildRevision = Receipt.BuildRevision;
-                    S->Snapshot.Level = Receipt.Level;
-                    S->Snapshot.XP = Receipt.XP;
-                    S->Snapshot.SkillPointsUnspent = Receipt.SkillPointsUnspent;
-                    S->Snapshot.Wallets = Receipt.Wallets;
-                    if (auto* Pawn = Cast<AU01Character>(WeakPC->GetPawn()))
-                        Pawn->SetU07CharacterIdentity(S->Snapshot.ToRepIdentity());
-                }
+                Self->ApplyReceiptToServerSession(WeakPC.Get(), Receipt, true);
             }
             else if (!bOk && (Err.Code == TEXT("ERR_LEASE_FENCED") || Err.Code == TEXT("ERR_LEASE_EXPIRED")))
             {

@@ -164,6 +164,14 @@ public:
     bool IsAiming() const { return bAiming; }
     bool SwitchBuildClean(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, double T, FString& OutReason);
     bool HydrateLoadoutFromPersistence(U06::EProfession NewProf, U06::ESpecTag NewSpec, const TArray<U06::FSkillId>& NewSlots, uint64 PersistedRevision, double T, FString& OutReason);
+    void SetSkillRanks(const TMap<uint32, int32>& InRanks) { SkillRanks = InRanks; }
+    const TMap<uint32, int32>& GetSkillRanksMap() const { return SkillRanks; }
+    int32 GetEffectiveSkillRank(uint32 SkillCode) const
+    {
+        if (LoadoutState.RuleSet == U06::ERuleSet::PvP) return 1;
+        if (const int32* Found = SkillRanks.Find(SkillCode)) return FMath::Clamp(*Found, 1, 3);
+        return 1;
+    }
     TArray<U06::FEffectSpec> ConsumePendingCastSelfEffects() { auto Copy = MoveTemp(PendingCastSelfEffects); PendingCastSelfEffects.Empty(); return Copy; }
 private:
     void Start(EAction Id, double T, double Yaw);
@@ -186,6 +194,7 @@ private:
     bool bAiming = false;
     double AimStartSeconds = 0.;
     TArray<U06::FEffectSpec> PendingCastSelfEffects;
+    TMap<uint32, int32> SkillRanks;
     EAdmission AdmitDodge(const FCombatIntent& I);
     bool bDead = false, bGrounded = true, bResolvingEvent = false, bAdvancing = false, bBarrierOpen = false;
     void DeliverBefore(double Stop, ITimelineResolver& Collector);

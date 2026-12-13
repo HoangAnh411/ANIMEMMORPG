@@ -276,7 +276,7 @@ struct FSkillDefinition
         return true;
     }
 
-    FSkillDefinition ResolveForCast(ERuleSet RuleSet, bool bTagEnhancementActive) const
+    FSkillDefinition ResolveForCast(ERuleSet RuleSet, bool bTagEnhancementActive, int32 SkillRank = 1) const
     {
         FSkillDefinition Out = *this;
         if (bTagEnhancementActive && TagEnhancement.bEnabled)
@@ -285,7 +285,28 @@ struct FSkillDefinition
             if (!TagEnhancement.Windows.IsEmpty()) Out.Windows = TagEnhancement.Windows;
             Out.PvPOverride = TagEnhancement.PvPOverride;
         }
-        return Out.ResolveForRuleSet(RuleSet);
+        Out = Out.ResolveForRuleSet(RuleSet);
+        // U08.03 & U06.07 strict PvE/PvP separation: SkillRank scaling applies ONLY in ERuleSet::PvE.
+        if (RuleSet == ERuleSet::PvE && SkillRank > 1 && !Out.bIsNormalAttack)
+        {
+            const int32 ClampedRank = FMath::Clamp(SkillRank, 1, 3);
+            const double Mult = 1.0 + 0.12 * double(ClampedRank - 1);
+            auto ScaleHalfUp = [Mult](double Val) -> double
+            {
+                return FMath::FloorToDouble(Val * Mult + 0.5);
+            };
+            for (auto& W : Out.Windows)
+            {
+                if (W.RawDamage > 0) W.RawDamage = int32(ScaleHalfUp(double(W.RawDamage)));
+                for (auto& E : W.OnHitTargetEffects)
+                    if (E.Kind == EEffectKind::DoT && E.Magnitude > 0.) E.Magnitude = ScaleHalfUp(E.Magnitude);
+                for (auto& E : W.OnHitSelfEffects)
+                    if ((E.Kind == EEffectKind::Heal || E.Kind == EEffectKind::Shield) && E.Magnitude > 0.) E.Magnitude = ScaleHalfUp(E.Magnitude);
+            }
+            for (auto& E : Out.OnCastSelfEffects)
+                if ((E.Kind == EEffectKind::Heal || E.Kind == EEffectKind::Shield) && E.Magnitude > 0.) E.Magnitude = ScaleHalfUp(E.Magnitude);
+        }
+        return Out;
     }
 
     FSkillDefinition ResolveForRuleSet(ERuleSet RuleSet) const

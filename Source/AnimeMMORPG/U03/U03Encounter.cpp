@@ -4,6 +4,7 @@
 #include "U06/U06CombatHUD.h"
 #include "U06/U06SparringArena.h"
 #include "U07/U07BackendSubsystem.h"
+#include "U08/U08PlayerProgressComponent.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -316,6 +317,8 @@ void AU03EncounterGameMode::CompleteU07PlayerHydration(APlayerController* PC,con
                 static_cast<uint64>(FMath::Max(1,Snapshot.BuildRevision)),
                 GetWorld()?GetWorld()->GetTimeSeconds():0.,
                 Reason);
+            if(Pawn->Progress)
+                Pawn->Progress->HydrateFromSnapshot(Snapshot,false,false);
             if(IsU07SafeHub())
             {
                 Pawn->Combat->SetSafeZoneAuthority(true);

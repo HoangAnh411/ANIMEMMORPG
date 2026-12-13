@@ -437,13 +437,8 @@ class U07Repository:
     # Characters (U07.02, U07.03)
     # ------------------------------------------------------------------
 
-    def _build_character_snapshot(self, conn: sqlite3.Connection, char_row: sqlite3.Row, now_utc: str) -> dict[str, Any]:
-        cid = char_row["character_id"]
-        wallets = {
-            r["currency_code"]: int(r["balance"])
-            for r in conn.execute("SELECT currency_code, balance FROM character_wallets WHERE character_id = ?", (cid,))
-        }
-        items = [
+    def _fetch_character_items(self, conn: sqlite3.Connection, cid: str) -> list[dict[str, Any]]:
+        return [
             {
                 "item_instance_id": r["item_instance_id"],
                 "item_def_id": r["item_def_id"],
@@ -463,7 +458,9 @@ class U07Repository:
                 (cid,),
             )
         ]
-        quests = [
+
+    def _fetch_character_quests(self, conn: sqlite3.Connection, cid: str) -> list[dict[str, Any]]:
+        return [
             {
                 "quest_def_id": r["quest_def_id"],
                 "status": r["status"],
@@ -474,6 +471,15 @@ class U07Repository:
             }
             for r in conn.execute("SELECT * FROM character_quests WHERE character_id = ? ORDER BY quest_def_id", (cid,))
         ]
+
+    def _build_character_snapshot(self, conn: sqlite3.Connection, char_row: sqlite3.Row, now_utc: str) -> dict[str, Any]:
+        cid = char_row["character_id"]
+        wallets = {
+            r["currency_code"]: int(r["balance"])
+            for r in conn.execute("SELECT currency_code, balance FROM character_wallets WHERE character_id = ?", (cid,))
+        }
+        items = self._fetch_character_items(conn, cid)
+        quests = self._fetch_character_quests(conn, cid)
         lease_row = conn.execute("SELECT * FROM character_leases WHERE character_id = ?", (cid,)).fetchone()
         active_session = bool(
             lease_row and lease_row["released_at_utc"] is None and lease_row["expires_at_utc"] > now_utc
@@ -1069,7 +1075,13 @@ class U07Repository:
                 "level": int(updated_char["level"]),
                 "xp": int(updated_char["xp"]),
                 "skill_points_unspent": int(updated_char["skill_points_unspent"]),
+                "skill_ranks": json.loads(updated_char["skill_ranks_json"]),
+                "respawn_map": updated_char["respawn_map"],
+                "respawn_anchor_id": updated_char["respawn_anchor_id"],
+                "last_safe_pos_cm": json.loads(updated_char["last_safe_pos_cm_json"]) if updated_char["last_safe_pos_cm_json"] else None,
                 "wallets": wallets,
+                "items": self._fetch_character_items(conn, character_id),
+                "quests": self._fetch_character_quests(conn, character_id),
                 "results": op_results,
             }
 
@@ -1471,6 +1483,15 @@ class U07Repository:
                 (character_id, qid),
             ).fetchone()
             qdef = self.catalog.quest_definitions.get(qid, {})
+            if qrow is None:
+                prereq = qdef.get("prereq_quest_id")
+                if prereq:
+                    prow = conn.execute(
+                        "SELECT status FROM character_quests WHERE character_id = ? AND quest_def_id = ?",
+                        (character_id, prereq),
+                    ).fetchone()
+                    if not prow or prow["status"] != "rewarded":
+                        raise ApiError("ERR_QUEST_PREREQ", f"Cần hoàn thành và trả nhiệm vụ trước ({prereq}).")
             if qrow and qrow["status"] == "rewarded" and status != "rewarded" and not qdef.get("repeatable", False):
                 raise ApiError("ERR_VALIDATION", "Không thể hoàn ngược nhiệm vụ đã nhận thưởng.")
             before_q = None if not qrow else {"status": qrow["status"], "progress": json.loads(qrow["progress_json"])}
@@ -1515,6 +1536,284 @@ class U07Repository:
             after_r = {"respawn_map": rmap, "respawn_anchor_id": anchor_id, "last_safe_pos_cm": pos}
             ledger_entries.append(("respawn", "checkpoint", {"anchor": anchor_id}, before_r, after_r))
             return {"op": op_name, **after_r}
+
+        if op_name == "upgrade_skill":
+            skill_code = op.get("skill_code")
+            delta_rank = op.get("delta_rank", 1)
+            if isinstance(skill_code, bool) or not isinstance(skill_code, int):
+                raise ApiError("ERR_VALIDATION", "upgrade_skill.skill_code phải là số nguyên.")
+            if isinstance(delta_rank, bool) or not isinstance(delta_rank, int) or delta_rank < 1:
+                raise ApiError("ERR_VALIDATION", "upgrade_skill.delta_rank phải >= 1.")
+            crow = conn.execute(
+                "SELECT profession, skill_points_unspent, skill_ranks_json FROM characters WHERE character_id = ?",
+                (character_id,),
+            ).fetchone()
+            char_prof = int(crow["profession"])
+            if skill_code not in self.catalog.upgradeable_skill_pool(char_prof):
+                raise ApiError("ERR_VALIDATION", f"Kỹ năng {skill_code} không thể nâng bậc cho nghề hiện tại.")
+            rules = self.catalog.skill_upgrade_rules
+            default_rank = int(rules.get("default_rank", 1))
+            max_rank = int(rules.get("max_rank", 3))
+            cost_per_rank = int(rules.get("point_cost_per_rank", 1))
+            ranks: dict[str, int] = json.loads(crow["skill_ranks_json"])
+            cur_rank = int(ranks.get(str(skill_code), default_rank))
+            new_rank = cur_rank + delta_rank
+            if new_rank > max_rank:
+                raise ApiError("ERR_SKILL_MAX_RANK", f"Kỹ năng {skill_code} đã đạt bậc tối đa ({max_rank}/{max_rank}).")
+            cost = delta_rank * cost_per_rank
+            before_sp = int(crow["skill_points_unspent"])
+            if before_sp < cost:
+                raise ApiError("ERR_INSUFFICIENT_SKILL_POINTS", f"Không đủ điểm kỹ năng (có {before_sp}, cần {cost}).")
+            after_sp = before_sp - cost
+            ranks[str(skill_code)] = new_rank
+            conn.execute(
+                "UPDATE characters SET skill_points_unspent = ?, skill_ranks_json = ? WHERE character_id = ?",
+                (after_sp, canonical_json(ranks), character_id),
+            )
+            ledger_entries.append((
+                "skill_points",
+                str(skill_code),
+                {"delta": -cost, "skill_code": skill_code},
+                {"unspent": before_sp},
+                {"unspent": after_sp},
+            ))
+            ledger_entries.append((
+                "build",
+                f"skill_rank:{skill_code}",
+                {"skill_code": skill_code, "delta_rank": +delta_rank},
+                {"rank": cur_rank},
+                {"rank": new_rank},
+            ))
+            return {"op": op_name, "skill_code": skill_code, "rank": new_rank, "skill_points_unspent": after_sp}
+
+        if op_name == "respec_skills":
+            crow = conn.execute(
+                "SELECT level, skill_points_unspent, skill_ranks_json FROM characters WHERE character_id = ?",
+                (character_id,),
+            ).fetchone()
+            before_sp = int(crow["skill_points_unspent"])
+            before_ranks = json.loads(crow["skill_ranks_json"])
+            refunded_sp = max(0, int(crow["level"]) - 1)
+            conn.execute(
+                "UPDATE characters SET skill_points_unspent = ?, skill_ranks_json = '{}' WHERE character_id = ?",
+                (refunded_sp, character_id),
+            )
+            ledger_entries.append((
+                "skill_points",
+                "respec",
+                {"delta": refunded_sp - before_sp},
+                {"unspent": before_sp, "skill_ranks": before_ranks},
+                {"unspent": refunded_sp, "skill_ranks": {}},
+            ))
+            return {"op": op_name, "skill_points_unspent": refunded_sp, "skill_ranks": {}}
+
+        if op_name == "equip_item":
+            iid = op.get("item_instance_id")
+            if not isinstance(iid, str) or not iid:
+                raise ApiError("ERR_VALIDATION", "equip_item.item_instance_id bắt buộc.")
+            row = conn.execute(
+                "SELECT * FROM character_items WHERE item_instance_id = ? AND character_id = ?",
+                (iid, character_id),
+            ).fetchone()
+            if not row:
+                raise ApiError("ERR_ITEM_NOT_FOUND")
+            src_container = str(row["container"])
+            src_slot = row["slot_index"]
+            if src_container not in ("bag", "equipped"):
+                raise ApiError("ERR_VALIDATION", "Chỉ có thể trang bị vật phẩm đang nằm trong túi đồ.")
+            item_def = self.catalog.get_item_def(row["item_def_id"])
+            if item_def["category"] != "equipment":
+                raise ApiError("ERR_VALIDATION", "Chỉ trang bị mới có thể lắp vào ô trang bị.")
+            char_prof = int(conn.execute("SELECT profession FROM characters WHERE character_id = ?", (character_id,)).fetchone()["profession"])
+            if char_prof not in item_def.get("allowed_professions", []):
+                raise ApiError("ERR_WRONG_PROFESSION", "Trang bị không tương thích với nghề hiện tại.")
+
+            expected_slot = item_def.get("equip_slot")
+            req_slot = op.get("target_slot_index")
+            if req_slot is None:
+                if expected_slot in (6, 7):
+                    occ6 = conn.execute(
+                        "SELECT 1 FROM character_items WHERE character_id = ? AND container = 'equipped' AND slot_index = 6 AND item_instance_id != ?",
+                        (character_id, iid),
+                    ).fetchone()
+                    occ7 = conn.execute(
+                        "SELECT 1 FROM character_items WHERE character_id = ? AND container = 'equipped' AND slot_index = 7 AND item_instance_id != ?",
+                        (character_id, iid),
+                    ).fetchone()
+                    target_slot = 6 if not occ6 else (7 if not occ7 else 6)
+                else:
+                    target_slot = int(expected_slot)
+            else:
+                if isinstance(req_slot, bool) or not isinstance(req_slot, int):
+                    raise ApiError("ERR_VALIDATION", "target_slot_index không hợp lệ.")
+                valid_slot = (req_slot == expected_slot) or (expected_slot in (6, 7) and req_slot in (6, 7))
+                if not valid_slot:
+                    raise ApiError("ERR_VALIDATION", "Ô trang bị không phù hợp với loại vật phẩm.")
+                target_slot = req_slot
+
+            new_bound = 1 if (int(row["bound_to_character"]) == 1 or item_def.get("bind_on_equip", False)) else 0
+            occupied = conn.execute(
+                "SELECT * FROM character_items WHERE character_id = ? AND container = 'equipped' AND slot_index = ? AND item_instance_id != ?",
+                (character_id, target_slot, iid),
+            ).fetchone()
+            if occupied is not None:
+                occ_id = str(occupied["item_instance_id"])
+                conn.execute(
+                    "UPDATE character_items SET slot_index = NULL, updated_at_utc = ? WHERE item_instance_id = ?",
+                    (now_utc, occ_id),
+                )
+                conn.execute(
+                    "UPDATE character_items SET container = 'equipped', slot_index = ?, bound_to_character = ?, updated_at_utc = ? WHERE item_instance_id = ?",
+                    (target_slot, new_bound, now_utc, iid),
+                )
+                conn.execute(
+                    "UPDATE character_items SET container = ?, slot_index = ?, updated_at_utc = ? WHERE item_instance_id = ?",
+                    (src_container, src_slot, now_utc, occ_id),
+                )
+                ledger_entries.append((
+                    "item",
+                    occ_id,
+                    {"action": "unequip_swap", "to_container": src_container, "to_slot": src_slot},
+                    {"container": "equipped", "slot_index": target_slot},
+                    {"container": src_container, "slot_index": src_slot},
+                ))
+            else:
+                conn.execute(
+                    "UPDATE character_items SET container = 'equipped', slot_index = ?, bound_to_character = ?, updated_at_utc = ? WHERE item_instance_id = ?",
+                    (target_slot, new_bound, now_utc, iid),
+                )
+            ledger_entries.append((
+                "item",
+                iid,
+                {"action": "equip", "to_container": "equipped", "to_slot": target_slot},
+                {"container": src_container, "slot_index": src_slot, "bound": bool(row["bound_to_character"])},
+                {"container": "equipped", "slot_index": target_slot, "bound": bool(new_bound)},
+            ))
+            return {
+                "op": op_name,
+                "item_instance_id": iid,
+                "container": "equipped",
+                "slot_index": target_slot,
+                "bound_to_character": bool(new_bound),
+                "swapped_item_instance_id": str(occupied["item_instance_id"]) if occupied is not None else None,
+            }
+
+        if op_name == "claim_overflow_item":
+            iid = op.get("item_instance_id")
+            if not isinstance(iid, str) or not iid:
+                raise ApiError("ERR_VALIDATION", "claim_overflow_item.item_instance_id bắt buộc.")
+            row = conn.execute(
+                "SELECT * FROM character_items WHERE item_instance_id = ? AND character_id = ?",
+                (iid, character_id),
+            ).fetchone()
+            if not row:
+                raise ApiError("ERR_ITEM_NOT_FOUND")
+            if row["container"] != "reward_overflow":
+                raise ApiError("ERR_VALIDATION", "Vật phẩm không nằm trong Kho Nhận Thưởng.")
+            item_def_id = str(row["item_def_id"])
+            item_def = self.catalog.get_item_def(item_def_id)
+            max_stack = int(item_def["max_stack"])
+            total_qty = int(row["quantity"])
+            bound = int(row["bound_to_character"])
+            enhance = int(row["enhance_level"])
+            meta_json = str(row["instance_meta_json"])
+
+            remaining = total_qty
+            affected: list[dict[str, Any]] = []
+            if max_stack > 1 and enhance == 0:
+                existing_stacks = conn.execute(
+                    """
+                    SELECT * FROM character_items
+                    WHERE character_id = ? AND container = 'bag' AND item_def_id = ?
+                      AND bound_to_character = ? AND enhance_level = 0 AND instance_meta_json = ? AND quantity < ?
+                    ORDER BY slot_index ASC
+                    """,
+                    (character_id, item_def_id, bound, meta_json, max_stack),
+                ).fetchall()
+                for st in existing_stacks:
+                    if remaining <= 0:
+                        break
+                    space = max_stack - int(st["quantity"])
+                    add = min(space, remaining)
+                    new_q = int(st["quantity"]) + add
+                    conn.execute(
+                        "UPDATE character_items SET quantity = ?, updated_at_utc = ? WHERE item_instance_id = ?",
+                        (new_q, now_utc, st["item_instance_id"]),
+                    )
+                    ledger_entries.append((
+                        "item",
+                        st["item_instance_id"],
+                        {"action": "claim_overflow_stack", "from_instance_id": iid, "delta_quantity": +add},
+                        {"container": "bag", "slot_index": st["slot_index"], "quantity": int(st["quantity"])},
+                        {"container": "bag", "slot_index": st["slot_index"], "quantity": new_q},
+                    ))
+                    affected.append({"item_instance_id": st["item_instance_id"], "container": "bag", "slot_index": st["slot_index"], "quantity": new_q})
+                    remaining -= add
+
+            if remaining == 0:
+                conn.execute("DELETE FROM character_items WHERE item_instance_id = ?", (iid,))
+                ledger_entries.append((
+                    "item",
+                    iid,
+                    {"action": "claim_overflow_merged", "delta_quantity": -total_qty},
+                    {"container": "reward_overflow", "slot_index": None, "quantity": total_qty},
+                    {"deleted": True, "quantity": 0},
+                ))
+            else:
+                bag_cap = int(self.catalog.containers["bag"]["capacity"])
+                used_slots = {
+                    int(r["slot_index"])
+                    for r in conn.execute(
+                        "SELECT slot_index FROM character_items WHERE character_id = ? AND container = 'bag' AND slot_index IS NOT NULL",
+                        (character_id,),
+                    )
+                }
+                free_slots = [s for s in range(bag_cap) if s not in used_slots]
+                slots_needed = (remaining + max_stack - 1) // max_stack
+                if len(free_slots) < slots_needed:
+                    raise ApiError("ERR_INVENTORY_FULL", "Kho nhân vật (80 ô) đã đầy — không thể rút từ Kho Nhận Thưởng.")
+
+                first_chunk = min(max_stack, remaining)
+                first_slot = free_slots.pop(0)
+                conn.execute(
+                    "UPDATE character_items SET container = 'bag', slot_index = ?, quantity = ?, updated_at_utc = ? WHERE item_instance_id = ?",
+                    (first_slot, first_chunk, now_utc, iid),
+                )
+                ledger_entries.append((
+                    "item",
+                    iid,
+                    {"action": "claim_overflow", "to_container": "bag", "to_slot": first_slot},
+                    {"container": "reward_overflow", "slot_index": None, "quantity": total_qty},
+                    {"container": "bag", "slot_index": first_slot, "quantity": first_chunk},
+                ))
+                affected.append({"item_instance_id": iid, "container": "bag", "slot_index": first_slot, "quantity": first_chunk})
+                remaining -= first_chunk
+
+                while remaining > 0:
+                    chunk = min(max_stack, remaining)
+                    slot_idx = free_slots.pop(0)
+                    new_iid = str(uuid.uuid4())
+                    conn.execute(
+                        """
+                        INSERT INTO character_items(
+                            item_instance_id, character_id, item_def_id, container, slot_index,
+                            quantity, enhance_level, bound_to_character, instance_meta_json,
+                            created_at_utc, updated_at_utc
+                        ) VALUES (?, ?, ?, 'bag', ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (new_iid, character_id, item_def_id, slot_idx, chunk, enhance, bound, meta_json, now_utc, now_utc),
+                    )
+                    ledger_entries.append((
+                        "item",
+                        new_iid,
+                        {"action": "claim_overflow_split", "from_instance_id": iid, "delta_quantity": +chunk},
+                        None,
+                        {"item_def_id": item_def_id, "container": "bag", "slot_index": slot_idx, "quantity": chunk},
+                    ))
+                    affected.append({"item_instance_id": new_iid, "container": "bag", "slot_index": slot_idx, "quantity": chunk})
+                    remaining -= chunk
+
+            return {"op": op_name, "item_instance_id": iid, "claimed_quantity": total_qty, "affected": affected}
 
         raise ApiError("ERR_VALIDATION", f"Thao tác không được hỗ trợ: {op_name}")
 

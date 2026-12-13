@@ -89,7 +89,7 @@ void UU02CombatComponent::BeginPlay()
 void UU02CombatComponent::EndPlay(const EEndPlayReason::Type Reason)
 {
     if(GetWorld())if(auto* W=GetWorld()->GetSubsystem<UU02CollisionWorld>())W->UnregisterCombat(this);
-    OnActiveInterval.Clear();BeforeActionMutation.Unbind();OnBuildSwitchCommitted.Clear();Super::EndPlay(Reason);
+    OnActiveInterval.Clear();BeforeActionMutation.Unbind();OnBuildSwitchCommitted.Clear();OnRuleSetChanged.Clear();Super::EndPlay(Reason);
 }
 void UU02CombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
 {Super::GetLifetimeReplicatedProps(OutLifetimeProps);DOREPLIFETIME(UU02CombatComponent,Snapshot);DOREPLIFETIME(UU02CombatComponent,RepLoadout);DOREPLIFETIME(UU02CombatComponent,RepResource);DOREPLIFETIME_CONDITION(UU02CombatComponent,OwnerAdmission,COND_OwnerOnly);}
@@ -157,6 +157,16 @@ void UU02CombatComponent::SetRuleSetAuthority(AnimeMMORPG::U06::ERuleSet InRuleS
     if(!Model||!Character()||!Character()->HasAuthority())return;
     Model->Loadout().RuleSet=InRuleSet;
     Publish(FMath::Max(Model->Time(),double(GetWorld()->GetTimeSeconds())),true);
+    OnRuleSetChanged.Broadcast(InRuleSet);
+}
+void UU02CombatComponent::SetSkillRanksAuthority(const TMap<uint32, int32>& InRanks)
+{
+    if(!Model||!Character()||!Character()->HasAuthority())return;
+    Model->SetSkillRanks(InRanks);
+}
+int32 UU02CombatComponent::GetEffectiveSkillRank(uint32 SkillCode) const
+{
+    return Model ? Model->GetEffectiveSkillRank(SkillCode) : 1;
 }
 bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf,AnimeMMORPG::U06::ESpecTag NewSpec,const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots,double Now,FString& OutReason)
 {

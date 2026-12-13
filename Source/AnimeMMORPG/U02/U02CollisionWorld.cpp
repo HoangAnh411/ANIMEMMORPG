@@ -420,7 +420,7 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
         if(Defense==EDefense::Parry){++TargetCombat->Snapshot.ParryFeedbackSequence;TargetCombat->Snapshot.ParryFeedbackTime=C.TimestampSeconds;}
     }
     double EffectiveAttack=SourceVital->GetAttackFactor();
-    double CritChance=0.05;
+    double CritChance=SourceVital->GetBaseCritChance();
     double DefenseBonus=0.;
     if(SourceCombat&&SourceCombat->Model)
     {
@@ -442,7 +442,7 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
     {
         Roll=FixtureCritRoll>=0?FixtureCritRoll:FMath::Min(double(FMath::FRand()),1.-DBL_EPSILON);++CritRolls;
         TRACE_CPUPROFILER_EVENT_SCOPE_CONDITIONAL(U04C1_ApplyDamage,C1Profile.Enabled);
-        Result=TargetVital->ApplyResolvedModified(C,EffectiveAttack,Roll,Defense==EDefense::Block?.30:1.,CritChance,DefenseBonus);
+        Result=TargetVital->ApplyResolvedModified(C,EffectiveAttack,Roll,Defense==EDefense::Block?.30:1.,CritChance,DefenseBonus,SourceVital->GetOwner());
     }
     Result.Defense=uint8(Defense);
     if(!Result.bApplied)return false;
@@ -841,7 +841,9 @@ void UU02CollisionWorld::DrainAt(double Now)
                         for(const auto& Tick:DueTicks)
                         {
                             if(!Ledger.IsAlive(Tick.SourceLife)||!TV->IsAlive(C->Model->GetLife()))continue;
-                            TV->ApplyResolvedDoT(Tick.RawDamage,Tick.AttackFactor,Tick.Timestamp,DefBonus);
+                            AActor* DotSourceActor=nullptr;
+                            for(const auto& Src:Sources)if(auto* SC=Src.Component.Get())if(SC->Model&&SC->Model->GetLife()==Tick.SourceLife){DotSourceActor=SC->GetOwner();break;}
+                            TV->ApplyResolvedDoT(Tick.RawDamage,Tick.AttackFactor,Tick.Timestamp,DefBonus,DotSourceActor);
                         }
                     }
                 }

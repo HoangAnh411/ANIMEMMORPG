@@ -9,6 +9,7 @@
 #include "U02/U02VitalComponent.h"
 #include "U02/U02HurtboxComponent.h"
 #include "U03/U03Encounter.h"
+#include "U08/U08PlayerProgressComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "UObject/ConstructorHelpers.h"
@@ -226,6 +227,7 @@ AU01Character::AU01Character(const FObjectInitializer& ObjectInitializer)
     JumpMaxHoldTime = 0;
     Vital = CreateDefaultSubobject<UU02VitalComponent>(TEXT("U02Vital"));
     Combat = CreateDefaultSubobject<UU02CombatComponent>(TEXT("U02Combat"));
+    Progress = CreateDefaultSubobject<UU08PlayerProgressComponent>(TEXT("U08Progress"));
     auto* BodyHurt=CreateDefaultSubobject<UU02HurtboxComponent>(TEXT("U02BodyHurtbox"));
     BodyHurt->SetupAttachment(RootComponent);BodyHurt->SetRelativeLocation(FVector(0,0,-26));BodyHurt->InitSphereRadius(35);BodyHurt->StableHurtboxId=1;
     auto* HeadHurt=CreateDefaultSubobject<UU02HurtboxComponent>(TEXT("U02HeadHurtbox"));

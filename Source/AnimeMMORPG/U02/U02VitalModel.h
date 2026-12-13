@@ -15,7 +15,7 @@ struct FVitalModel
     int32 MaxHP=1000,HP=1000;
     uint64 Generation=1;
     uint32 DeathCount=0;
-    double AttackFactor=1,Defense=0;
+    double AttackFactor=1,Defense=0,BaseCritChance=0.05;
     TArray<FShield> Shields;
     bool bDead=false;
     bool AddShield(uint64 Source,int32 Capacity,double Deadline,double Now);

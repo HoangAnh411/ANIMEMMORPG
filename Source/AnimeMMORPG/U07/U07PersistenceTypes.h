@@ -92,6 +92,15 @@ struct ANIMEMMORPG_API FU07ItemInstance
 };
 
 USTRUCT(BlueprintType)
+struct ANIMEMMORPG_API FU07SkillRankEntry
+{
+    GENERATED_BODY()
+
+    UPROPERTY(BlueprintReadOnly, Category="U07") int32 SkillCode = 0;
+    UPROPERTY(BlueprintReadOnly, Category="U07") int32 Rank = 1;
+};
+
+USTRUCT(BlueprintType)
 struct ANIMEMMORPG_API FU07QuestRecord
 {
     GENERATED_BODY()
@@ -120,6 +129,7 @@ struct ANIMEMMORPG_API FU07CharacterSnapshot
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 Level = 1;
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 XP = 0;
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 SkillPointsUnspent = 0;
+    UPROPERTY(BlueprintReadOnly, Category="U07") TArray<FU07SkillRankEntry> SkillRanks;
     UPROPERTY(BlueprintReadOnly, Category="U07") FString RespawnMap;
     UPROPERTY(BlueprintReadOnly, Category="U07") FString RespawnAnchorId;
     UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasLastSafePos = false;
@@ -138,6 +148,14 @@ struct ANIMEMMORPG_API FU07CharacterSnapshot
         for (const auto& W : Wallets)
             if (W.CurrencyCode == TEXT("gold")) return W.Balance;
         return 0;
+    }
+
+    TMap<uint32, int32> GetSkillRanksMap() const
+    {
+        TMap<uint32, int32> Out;
+        for (const auto& E : SkillRanks)
+            if (E.SkillCode > 0 && E.Rank >= 1) Out.Add(static_cast<uint32>(E.SkillCode), E.Rank);
+        return Out;
     }
 
     FU07RepCharacterIdentity ToRepIdentity() const
@@ -249,11 +267,16 @@ struct ANIMEMMORPG_API FU07TransactionOp
     UPROPERTY(BlueprintReadWrite, Category="U07") int32 Quantity = 0;
     UPROPERTY(BlueprintReadWrite, Category="U07") bool bAllowOverflow = true;
     UPROPERTY(BlueprintReadWrite, Category="U07") bool bBound = false;
-    // Build
+    UPROPERTY(BlueprintReadWrite, Category="U07") FString TargetContainer;
+    UPROPERTY(BlueprintReadWrite, Category="U07") int32 TargetSlotIndex = -1;
+    UPROPERTY(BlueprintReadWrite, Category="U07") bool bHasTargetSlotIndex = false;
+    // Build & Skill Upgrade (U08.03)
     UPROPERTY(BlueprintReadWrite, Category="U07") uint8 Profession = 0;
     UPROPERTY(BlueprintReadWrite, Category="U07") uint8 SpecTag = 0;
     UPROPERTY() TArray<uint32> SlotCodes;
     UPROPERTY(BlueprintReadWrite, Category="U07") int32 ExpectedBuildRevision = 0;
+    UPROPERTY(BlueprintReadWrite, Category="U07") int32 SkillCode = 0;
+    UPROPERTY(BlueprintReadWrite, Category="U07") int32 DeltaRank = 1;
     // Quest
     UPROPERTY(BlueprintReadWrite, Category="U07") FString QuestDefId;
     UPROPERTY(BlueprintReadWrite, Category="U07") FString QuestStatus;
@@ -267,8 +290,14 @@ struct ANIMEMMORPG_API FU07TransactionOp
     static FU07TransactionOp MakeGrantCurrency(const FString& Code, int64 InAmount);
     static FU07TransactionOp MakeSpendCurrency(const FString& Code, int64 InAmount);
     static FU07TransactionOp MakeGrantItem(const FString& DefId, int32 Qty, bool bOverflow = true, bool bInBound = false);
+    static FU07TransactionOp MakeConsumeItem(const FString& InItemInstanceId, int32 Qty);
+    static FU07TransactionOp MakeMoveItem(const FString& InItemInstanceId, const FString& InTargetContainer, int32 InTargetSlotIndex);
+    static FU07TransactionOp MakeEquipItem(const FString& InItemInstanceId, int32 InTargetSlotIndex = -1);
+    static FU07TransactionOp MakeClaimOverflowItem(const FString& InItemInstanceId);
     static FU07TransactionOp MakeGrantXp(int64 InAmount);
     static FU07TransactionOp MakeUpdateBuild(uint8 InProf, uint8 InSpec, const TArray<uint32>& InSlots, int32 InExpectedBuildRev = 0);
+    static FU07TransactionOp MakeUpgradeSkill(int32 InSkillCode, int32 InDeltaRank = 1);
+    static FU07TransactionOp MakeRespecSkills();
     static FU07TransactionOp MakeUpdateQuest(const FString& InQuestId, const FString& InStatus, const FString& InProgressJson = TEXT("{}"));
     static FU07TransactionOp MakeUpdateRespawn(const FString& InMap, const FString& InAnchorId, const FVector& InPosCm, float InYaw);
 };
@@ -301,13 +330,33 @@ struct ANIMEMMORPG_API FU07TransactionReceipt
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 Level = 1;
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 XP = 0;
     UPROPERTY(BlueprintReadOnly, Category="U07") int32 SkillPointsUnspent = 0;
+    UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasSkillRanks = false;
+    UPROPERTY(BlueprintReadOnly, Category="U07") TArray<FU07SkillRankEntry> SkillRanks;
+    UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasRespawn = false;
+    UPROPERTY(BlueprintReadOnly, Category="U07") FString RespawnMap;
+    UPROPERTY(BlueprintReadOnly, Category="U07") FString RespawnAnchorId;
+    UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasLastSafePos = false;
+    UPROPERTY(BlueprintReadOnly, Category="U07") FVector LastSafePosCm = FVector::ZeroVector;
+    UPROPERTY(BlueprintReadOnly, Category="U07") float LastSafeYaw = 0.f;
     UPROPERTY(BlueprintReadOnly, Category="U07") TArray<FU07WalletEntry> Wallets;
+    UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasItems = false;
+    UPROPERTY(BlueprintReadOnly, Category="U07") TArray<FU07ItemInstance> Items;
+    UPROPERTY(BlueprintReadOnly, Category="U07") bool bHasQuests = false;
+    UPROPERTY(BlueprintReadOnly, Category="U07") TArray<FU07QuestRecord> Quests;
 
     int64 GetGold() const
     {
         for (const auto& W : Wallets)
             if (W.CurrencyCode == TEXT("gold")) return W.Balance;
         return 0;
+    }
+
+    TMap<uint32, int32> GetSkillRanksMap() const
+    {
+        TMap<uint32, int32> Out;
+        for (const auto& E : SkillRanks)
+            if (E.SkillCode > 0 && E.Rank >= 1) Out.Add(static_cast<uint32>(E.SkillCode), E.Rank);
+        return Out;
     }
 };
 

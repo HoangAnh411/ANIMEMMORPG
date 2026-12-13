@@ -90,6 +90,8 @@ public:
     bool IsControllerPendingHydration(const AController* Controller) const;
     bool HasHydratedSession(const AController* Controller) const;
     const FU07ServerPlayerSession* FindServerSession(const AController* Controller) const;
+    FU07ServerPlayerSession* FindMutableServerSession(AController* Controller);
+    void ApplyReceiptToServerSession(APlayerController* PC, const FU07TransactionReceipt& Receipt, bool bKeepHealthRatio = true);
     void BeginServerClaimForPlayer(AU03EncounterGameMode* GameMode, APlayerController* NewPlayer);
     void HandleServerLogout(AController* Exiting);
     void HandleServerPawnBuildSwitch(

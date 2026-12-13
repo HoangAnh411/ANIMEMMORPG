@@ -11,6 +11,7 @@ class UCameraComponent;
 class UStaticMeshComponent;
 class UU02CombatComponent;
 class UU02VitalComponent;
+class UU08PlayerProgressComponent;
 
 enum class EU01MotorLock : uint8 { Control = 1, Interacting = 2, Defeated = 4, Combat = 8 };
 
@@ -129,6 +130,7 @@ public:
     void ApplyU07AppearanceVisuals();
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U02") TObjectPtr<UU02CombatComponent> Combat;
     UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U02") TObjectPtr<UU02VitalComponent> Vital;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="U08") TObjectPtr<UU08PlayerProgressComponent> Progress;
     virtual void Jump() override;
     virtual void StopJumping() override;
     virtual void CheckJumpInput(float DeltaTime) override;

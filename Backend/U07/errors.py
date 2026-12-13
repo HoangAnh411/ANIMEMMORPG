@@ -54,6 +54,10 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     # 422 Unprocessable Entity
     "ERR_INSUFFICIENT_FUNDS": ErrorSpec(422, False, "Không đủ tiền hoặc số lượng vật phẩm."),
     "ERR_INVENTORY_FULL": ErrorSpec(422, False, "Kho đồ đã đầy."),
+    "ERR_INSUFFICIENT_SKILL_POINTS": ErrorSpec(422, False, "Không đủ điểm kỹ năng chưa sử dụng."),
+    "ERR_SKILL_MAX_RANK": ErrorSpec(422, False, "Kỹ năng đã đạt bậc tối đa."),
+    "ERR_WRONG_PROFESSION": ErrorSpec(422, False, "Trang bị không tương thích với nghề hiện tại."),
+    "ERR_QUEST_PREREQ": ErrorSpec(422, False, "Chưa hoàn thành nhiệm vụ tiên quyết."),
     # 500 / 503
     "ERR_SCHEMA_MISMATCH": ErrorSpec(500, False, "Phiên bản cơ sở dữ liệu không tương thích với mã nguồn."),
     "ERR_INTERNAL": ErrorSpec(500, True, "Lỗi hệ thống nội bộ."),

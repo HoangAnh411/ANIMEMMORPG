@@ -24,16 +24,38 @@ FLifeId UU02VitalComponent::GetLife() const
 }
 bool UU02VitalComponent::IsAlive(FLifeId Life) const
 {return GetOwner()->HasAuthority()&&!GetOwner()->IsActorBeingDestroyed()&&GetLife()==Life&&State.Generation==Life.Generation&&!State.bDead&&State.HP>0;}
+void UU02VitalComponent::ConfigureAuthorityStats(int32 NewMaxHP,double NewAttackFactor,double NewDefense,double NewBaseCritChance,bool bKeepHealthRatio)
+{
+    if(!GetOwner()||!GetOwner()->HasAuthority())return;
+    const int32 OldMax=State.MaxHP;
+    State.MaxHP=FMath::Max(1,NewMaxHP);
+    State.AttackFactor=FMath::IsFinite(NewAttackFactor)?FMath::Max(0.,NewAttackFactor):1.;
+    State.Defense=FMath::IsFinite(NewDefense)?FMath::Max(0.,NewDefense):0.;
+    State.BaseCritChance=FMath::IsFinite(NewBaseCritChance)?FMath::Clamp(NewBaseCritChance,0.,0.95):0.05;
+    if(!State.bDead)
+    {
+        if(bKeepHealthRatio&&OldMax>0)
+            State.HP=FMath::Clamp(FMath::RoundToInt(double(State.HP)*double(State.MaxHP)/double(OldMax)),1,State.MaxHP);
+        else
+            State.HP=State.MaxHP;
+    }
+    else
+    {
+        State.HP=0;
+    }
+    Publish(GetWorld()?GetWorld()->GetTimeSeconds():0.);
+}
 FDamageResult UU02VitalComponent::ApplyResolved(const FHitCandidate& Hit,double Attack,double Roll,double BlockFactor)
 {
-    return ApplyResolvedModified(Hit,Attack,Roll,BlockFactor,.05,0.);
+    return ApplyResolvedModified(Hit,Attack,Roll,BlockFactor,.05,0.,nullptr);
 }
-FDamageResult UU02VitalComponent::ApplyResolvedModified(const FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus)
+FDamageResult UU02VitalComponent::ApplyResolvedModified(const FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus,AActor* SourceActor)
 {
     if(!IsAlive(Hit.Id.Target))return {};
     auto R=State.ApplyWithModifiers(Hit.RawDamage,Attack,Roll,Hit.TimestampSeconds,BlockFactor,CritChance,DefenseBonus);
     if(!R.bApplied)return R;
     Publish(Hit.TimestampSeconds);
+    OnAuthorityDamageApplied.Broadcast(SourceActor,GetOwner(),R,Hit.TimestampSeconds);
     if(R.bDied)
     {
         // Ledger invalidation happens synchronously BEFORE the next sorted event.
@@ -41,23 +63,26 @@ FDamageResult UU02VitalComponent::ApplyResolvedModified(const FHitCandidate& Hit
         if(auto* C=Cast<AU01Character>(GetOwner()))C->Combat->HandleDefeat(Hit.TimestampSeconds);
         if(auto* E=AU03Encounter::ForSubject(GetOwner()))E->ConfirmDefeat(GetOwner(),Hit.TimestampSeconds);
         if(auto* S=AU06SparringArena::ForSubject(GetOwner()))S->ConfirmDefeat(GetOwner(),Hit.TimestampSeconds);
+        OnAuthorityDefeated.Broadcast(GetOwner(),SourceActor,Hit.TimestampSeconds);
     }
     if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
     Publish(Hit.TimestampSeconds);return R;
 }
-FDamageResult UU02VitalComponent::ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus)
+FDamageResult UU02VitalComponent::ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus,AActor* SourceActor)
 {
     const auto Life=GetLife();
     if(!IsAlive(Life))return {};
     auto R=State.ApplyDoT(Raw,Attack,Now,DefenseBonus);
     if(!R.bApplied)return R;
     Publish(Now);
+    OnAuthorityDamageApplied.Broadcast(SourceActor,GetOwner(),R,Now);
     if(R.bDied)
     {
         GetWorld()->GetSubsystem<UU02CollisionWorld>()->MarkDead(Life);
         if(auto* C=Cast<AU01Character>(GetOwner()))C->Combat->HandleDefeat(Now);
         if(auto* E=AU03Encounter::ForSubject(GetOwner()))E->ConfirmDefeat(GetOwner(),Now);
         if(auto* S=AU06SparringArena::ForSubject(GetOwner()))S->ConfirmDefeat(GetOwner(),Now);
+        OnAuthorityDefeated.Broadcast(GetOwner(),SourceActor,Now);
     }
     if(auto* C=Cast<AU01Character>(GetOwner()))if(R.Damage>0)C->GetU01Movement()->SetMotorLock(EU01MotorLock::Interacting,false);
     Publish(Now);return R;

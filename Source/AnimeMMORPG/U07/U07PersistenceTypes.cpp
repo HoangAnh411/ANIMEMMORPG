@@ -51,6 +51,47 @@ FU07TransactionOp FU07TransactionOp::MakeGrantItem(const FString& DefId, int32 Q
     return Op;
 }
 
+FU07TransactionOp FU07TransactionOp::MakeConsumeItem(const FString& InItemInstanceId, int32 Qty)
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("consume_item");
+    Op.ItemInstanceId = InItemInstanceId;
+    Op.Quantity = Qty;
+    return Op;
+}
+
+FU07TransactionOp FU07TransactionOp::MakeMoveItem(const FString& InItemInstanceId, const FString& InTargetContainer, int32 InTargetSlotIndex)
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("move_item");
+    Op.ItemInstanceId = InItemInstanceId;
+    Op.TargetContainer = InTargetContainer;
+    Op.TargetSlotIndex = InTargetSlotIndex;
+    Op.bHasTargetSlotIndex = true;
+    return Op;
+}
+
+FU07TransactionOp FU07TransactionOp::MakeEquipItem(const FString& InItemInstanceId, int32 InTargetSlotIndex)
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("equip_item");
+    Op.ItemInstanceId = InItemInstanceId;
+    if (InTargetSlotIndex >= 0)
+    {
+        Op.TargetSlotIndex = InTargetSlotIndex;
+        Op.bHasTargetSlotIndex = true;
+    }
+    return Op;
+}
+
+FU07TransactionOp FU07TransactionOp::MakeClaimOverflowItem(const FString& InItemInstanceId)
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("claim_overflow_item");
+    Op.ItemInstanceId = InItemInstanceId;
+    return Op;
+}
+
 FU07TransactionOp FU07TransactionOp::MakeGrantXp(int64 InAmount)
 {
     FU07TransactionOp Op;
@@ -67,6 +108,22 @@ FU07TransactionOp FU07TransactionOp::MakeUpdateBuild(uint8 InProf, uint8 InSpec,
     Op.SpecTag = InSpec;
     Op.SlotCodes = InSlots;
     Op.ExpectedBuildRevision = InExpectedBuildRev;
+    return Op;
+}
+
+FU07TransactionOp FU07TransactionOp::MakeUpgradeSkill(int32 InSkillCode, int32 InDeltaRank)
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("upgrade_skill");
+    Op.SkillCode = InSkillCode;
+    Op.DeltaRank = FMath::Max(1, InDeltaRank);
+    return Op;
+}
+
+FU07TransactionOp FU07TransactionOp::MakeRespecSkills()
+{
+    FU07TransactionOp Op;
+    Op.Op = TEXT("respec_skills");
     return Op;
 }
 
@@ -531,6 +588,10 @@ TSharedRef<FJsonObject> CharacterSnapshotToJsonObject(const FU07CharacterSnapsho
     Obj->SetNumberField(TEXT("level"), In.Level);
     Obj->SetNumberField(TEXT("xp"), In.XP);
     Obj->SetNumberField(TEXT("skill_points_unspent"), In.SkillPointsUnspent);
+    auto RanksObj = MakeShared<FJsonObject>();
+    for (const auto& R : In.SkillRanks)
+        if (R.SkillCode > 0 && R.Rank >= 1) RanksObj->SetNumberField(FString::FromInt(R.SkillCode), R.Rank);
+    Obj->SetObjectField(TEXT("skill_ranks"), RanksObj);
     Obj->SetStringField(TEXT("respawn_map"), In.RespawnMap);
     Obj->SetStringField(TEXT("respawn_anchor_id"), In.RespawnAnchorId);
     if (In.bHasLastSafePos)
@@ -621,6 +682,23 @@ bool CharacterSnapshotFromJsonObject(const TSharedPtr<FJsonObject>& Obj, FU07Cha
     Obj->TryGetNumberField(TEXT("level"), Out.Level);
     Obj->TryGetNumberField(TEXT("xp"), Out.XP);
     Obj->TryGetNumberField(TEXT("skill_points_unspent"), Out.SkillPointsUnspent);
+    const TSharedPtr<FJsonObject>* RanksObj = nullptr;
+    if (Obj->TryGetObjectField(TEXT("skill_ranks"), RanksObj) && RanksObj && RanksObj->IsValid())
+    {
+        for (const auto& Pair : (*RanksObj)->Values)
+        {
+            double RankD = 0.;
+            const int32 Code = FCString::Atoi(*Pair.Key);
+            if (Code > 0 && Pair.Value.IsValid() && Pair.Value->TryGetNumber(RankD))
+            {
+                FU07SkillRankEntry Entry;
+                Entry.SkillCode = Code;
+                Entry.Rank = static_cast<int32>(RankD);
+                Out.SkillRanks.Add(Entry);
+            }
+        }
+        Out.SkillRanks.Sort([](const FU07SkillRankEntry& A, const FU07SkillRankEntry& B) { return A.SkillCode < B.SkillCode; });
+    }
     Obj->TryGetStringField(TEXT("respawn_map"), Out.RespawnMap);
     Obj->TryGetStringField(TEXT("respawn_anchor_id"), Out.RespawnAnchorId);
 
@@ -740,6 +818,22 @@ TSharedRef<FJsonObject> TransactionRequestToJsonObject(const FU07TransactionRequ
             O->SetStringField(TEXT("item_instance_id"), Op.ItemInstanceId);
             O->SetNumberField(TEXT("quantity"), Op.Quantity);
         }
+        else if (Op.Op == TEXT("move_item"))
+        {
+            O->SetStringField(TEXT("item_instance_id"), Op.ItemInstanceId);
+            O->SetStringField(TEXT("target_container"), Op.TargetContainer);
+            O->SetNumberField(TEXT("target_slot_index"), Op.TargetSlotIndex);
+        }
+        else if (Op.Op == TEXT("equip_item"))
+        {
+            O->SetStringField(TEXT("item_instance_id"), Op.ItemInstanceId);
+            if (Op.bHasTargetSlotIndex && Op.TargetSlotIndex >= 0)
+                O->SetNumberField(TEXT("target_slot_index"), Op.TargetSlotIndex);
+        }
+        else if (Op.Op == TEXT("claim_overflow_item"))
+        {
+            O->SetStringField(TEXT("item_instance_id"), Op.ItemInstanceId);
+        }
         else if (Op.Op == TEXT("grant_xp"))
         {
             O->SetNumberField(TEXT("amount"), static_cast<double>(Op.Amount));
@@ -753,6 +847,15 @@ TSharedRef<FJsonObject> TransactionRequestToJsonObject(const FU07TransactionRequ
             O->SetArrayField(TEXT("slot_codes"), Slots);
             if (Op.ExpectedBuildRevision > 0)
                 O->SetNumberField(TEXT("expected_build_revision"), Op.ExpectedBuildRevision);
+        }
+        else if (Op.Op == TEXT("upgrade_skill"))
+        {
+            O->SetNumberField(TEXT("skill_code"), Op.SkillCode);
+            O->SetNumberField(TEXT("delta_rank"), FMath::Max(1, Op.DeltaRank));
+        }
+        else if (Op.Op == TEXT("respec_skills"))
+        {
+            // No extra fields required.
         }
         else if (Op.Op == TEXT("update_quest"))
         {
@@ -806,6 +909,15 @@ bool TransactionRequestFromJsonObject(const TSharedPtr<FJsonObject>& Obj, FU07Tr
             (*O)->TryGetNumberField(TEXT("quantity"), Op.Quantity);
             (*O)->TryGetBoolField(TEXT("allow_overflow"), Op.bAllowOverflow);
             (*O)->TryGetBoolField(TEXT("bound"), Op.bBound);
+            (*O)->TryGetStringField(TEXT("target_container"), Op.TargetContainer);
+            int32 TSlot = -1;
+            if ((*O)->TryGetNumberField(TEXT("target_slot_index"), TSlot))
+            {
+                Op.TargetSlotIndex = TSlot;
+                Op.bHasTargetSlotIndex = true;
+            }
+            (*O)->TryGetNumberField(TEXT("skill_code"), Op.SkillCode);
+            (*O)->TryGetNumberField(TEXT("delta_rank"), Op.DeltaRank);
             int32 P = 0, S = 0;
             if ((*O)->TryGetNumberField(TEXT("profession"), P)) Op.Profession = static_cast<uint8>(P);
             if ((*O)->TryGetNumberField(TEXT("spec_tag"), S)) Op.SpecTag = static_cast<uint8>(S);
@@ -856,6 +968,41 @@ bool TransactionReceiptFromJsonObject(const TSharedPtr<FJsonObject>& Obj, FU07Tr
     Obj->TryGetNumberField(TEXT("level"), Out.Level);
     Obj->TryGetNumberField(TEXT("xp"), Out.XP);
     Obj->TryGetNumberField(TEXT("skill_points_unspent"), Out.SkillPointsUnspent);
+    const TSharedPtr<FJsonObject>* RanksObj = nullptr;
+    if (Obj->TryGetObjectField(TEXT("skill_ranks"), RanksObj) && RanksObj && RanksObj->IsValid())
+    {
+        Out.bHasSkillRanks = true;
+        for (const auto& Pair : (*RanksObj)->Values)
+        {
+            double RankD = 0.;
+            const int32 Code = FCString::Atoi(*Pair.Key);
+            if (Code > 0 && Pair.Value.IsValid() && Pair.Value->TryGetNumber(RankD))
+            {
+                FU07SkillRankEntry Entry;
+                Entry.SkillCode = Code;
+                Entry.Rank = static_cast<int32>(RankD);
+                Out.SkillRanks.Add(Entry);
+            }
+        }
+        Out.SkillRanks.Sort([](const FU07SkillRankEntry& A, const FU07SkillRankEntry& B) { return A.SkillCode < B.SkillCode; });
+    }
+    if (Obj->TryGetStringField(TEXT("respawn_anchor_id"), Out.RespawnAnchorId))
+    {
+        Out.bHasRespawn = true;
+        Obj->TryGetStringField(TEXT("respawn_map"), Out.RespawnMap);
+        const TSharedPtr<FJsonObject>* PosObj = nullptr;
+        if (Obj->TryGetObjectField(TEXT("last_safe_pos_cm"), PosObj) && PosObj && PosObj->IsValid())
+        {
+            double X = 0., Y = 0., Z = 0., Yaw = 0.;
+            (*PosObj)->TryGetNumberField(TEXT("x"), X);
+            (*PosObj)->TryGetNumberField(TEXT("y"), Y);
+            (*PosObj)->TryGetNumberField(TEXT("z"), Z);
+            (*PosObj)->TryGetNumberField(TEXT("yaw"), Yaw);
+            Out.bHasLastSafePos = true;
+            Out.LastSafePosCm = FVector(X, Y, Z);
+            Out.LastSafeYaw = static_cast<float>(Yaw);
+        }
+    }
     const TSharedPtr<FJsonObject>* WalletsObj = nullptr;
     if (Obj->TryGetObjectField(TEXT("wallets"), WalletsObj) && WalletsObj && WalletsObj->IsValid())
     {
@@ -869,6 +1016,53 @@ bool TransactionReceiptFromJsonObject(const TSharedPtr<FJsonObject>& Obj, FU07Tr
                 Entry.Balance = static_cast<int64>(Bal);
                 Out.Wallets.Add(MoveTemp(Entry));
             }
+        }
+    }
+    const TArray<TSharedPtr<FJsonValue>>* ItemsArr = nullptr;
+    if (Obj->TryGetArrayField(TEXT("items"), ItemsArr) && ItemsArr)
+    {
+        Out.bHasItems = true;
+        for (const auto& Val : *ItemsArr)
+        {
+            const TSharedPtr<FJsonObject>* IObj = nullptr;
+            if (!Val.IsValid() || !Val->TryGetObject(IObj) || !IObj || !IObj->IsValid()) continue;
+            FU07ItemInstance It;
+            (*IObj)->TryGetStringField(TEXT("item_instance_id"), It.ItemInstanceId);
+            (*IObj)->TryGetStringField(TEXT("item_def_id"), It.ItemDefId);
+            (*IObj)->TryGetStringField(TEXT("container"), It.Container);
+            int32 SIdx = -1;
+            if ((*IObj)->TryGetNumberField(TEXT("slot_index"), SIdx))
+            {
+                It.bHasSlotIndex = true;
+                It.SlotIndex = SIdx;
+            }
+            (*IObj)->TryGetNumberField(TEXT("quantity"), It.Quantity);
+            (*IObj)->TryGetNumberField(TEXT("enhance_level"), It.EnhanceLevel);
+            (*IObj)->TryGetBoolField(TEXT("bound_to_character"), It.bBoundToCharacter);
+            const TSharedPtr<FJsonObject>* MetaObj = nullptr;
+            if ((*IObj)->TryGetObjectField(TEXT("instance_meta"), MetaObj) && MetaObj && MetaObj->IsValid())
+                It.InstanceMetaJson = SerializeJsonObject(MetaObj->ToSharedRef());
+            Out.Items.Add(MoveTemp(It));
+        }
+    }
+    const TArray<TSharedPtr<FJsonValue>>* QuestsArr = nullptr;
+    if (Obj->TryGetArrayField(TEXT("quests"), QuestsArr) && QuestsArr)
+    {
+        Out.bHasQuests = true;
+        for (const auto& Val : *QuestsArr)
+        {
+            const TSharedPtr<FJsonObject>* QObj = nullptr;
+            if (!Val.IsValid() || !Val->TryGetObject(QObj) || !QObj || !QObj->IsValid()) continue;
+            FU07QuestRecord Q;
+            (*QObj)->TryGetStringField(TEXT("quest_def_id"), Q.QuestDefId);
+            (*QObj)->TryGetStringField(TEXT("status"), Q.Status);
+            const TSharedPtr<FJsonObject>* ProgObj = nullptr;
+            if ((*QObj)->TryGetObjectField(TEXT("progress"), ProgObj) && ProgObj && ProgObj->IsValid())
+                Q.ProgressJson = SerializeJsonObject(ProgObj->ToSharedRef());
+            (*QObj)->TryGetStringField(TEXT("accepted_at_utc"), Q.AcceptedAtUtc);
+            (*QObj)->TryGetStringField(TEXT("completed_at_utc"), Q.CompletedAtUtc);
+            (*QObj)->TryGetStringField(TEXT("updated_at_utc"), Q.UpdatedAtUtc);
+            Out.Quests.Add(MoveTemp(Q));
         }
     }
     return true;

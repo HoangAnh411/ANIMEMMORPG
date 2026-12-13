@@ -5,6 +5,8 @@
 #include "U02ActionModel.h"
 #include "U02VitalComponent.generated.h"
 class FJsonObject;
+DECLARE_MULTICAST_DELEGATE_FourParams(FU02AuthorityDamageDelegate, AActor* /*Source*/, AActor* /*Target*/, const AnimeMMORPG::U02::FDamageResult& /*Result*/, double /*At*/);
+DECLARE_MULTICAST_DELEGATE_ThreeParams(FU02AuthorityDefeatedDelegate, AActor* /*Defeated*/, AActor* /*Killer*/, double /*At*/);
 USTRUCT()
 struct FU02RepVital
 {
@@ -28,9 +30,12 @@ public:
     AnimeMMORPG::U02::FLifeId GetLife() const;
     bool IsAlive(AnimeMMORPG::U02::FLifeId Life) const;
     double GetAttackFactor() const {return State.AttackFactor;}
+    double GetDefense() const {return State.Defense;}
+    double GetBaseCritChance() const {return State.BaseCritChance;}
+    void ConfigureAuthorityStats(int32 NewMaxHP,double NewAttackFactor,double NewDefense,double NewBaseCritChance=0.05,bool bKeepHealthRatio=true);
     AnimeMMORPG::U02::FDamageResult ApplyResolved(const AnimeMMORPG::U02::FHitCandidate& Hit,double Attack,double Roll,double BlockFactor=1);
-    AnimeMMORPG::U02::FDamageResult ApplyResolvedModified(const AnimeMMORPG::U02::FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus);
-    AnimeMMORPG::U02::FDamageResult ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus=0);
+    AnimeMMORPG::U02::FDamageResult ApplyResolvedModified(const AnimeMMORPG::U02::FHitCandidate& Hit,double Attack,double Roll,double BlockFactor,double CritChance,double DefenseBonus,AActor* SourceActor=nullptr);
+    AnimeMMORPG::U02::FDamageResult ApplyResolvedDoT(double Raw,double Attack,double Now,double DefenseBonus=0,AActor* SourceActor=nullptr);
     int32 ApplyHeal(int32 Amount,double Now);
     bool AddSkillShield(uint64 Source,int32 Capacity,double Deadline,double Now);
     void ClearShieldsForBuildSwitch(double Now);
@@ -38,6 +43,8 @@ public:
     bool AddFixtureShield(uint64 Source,int32 Capacity,double Deadline,double Now);
     void Refresh(double GameplayNow);
     TSharedRef<FJsonObject> GetDiagnostics() const;
+    FU02AuthorityDamageDelegate OnAuthorityDamageApplied;
+    FU02AuthorityDefeatedDelegate OnAuthorityDefeated;
 private:
     friend struct FU04C1Access;
     friend struct FU03C2Access;
