@@ -4,7 +4,7 @@
 - **Ngày hoàn tất:** `2026-12-13`
 - **Trạng thái:** `READY_FOR_REVIEW` (chưa merge/push lên `origin/main` — chờ người dùng phê duyệt)
 - **Nguồn kế thừa (`U08-B`):** `d33c375dffe6e4cb6ec6da9d68dc3c81e3893998` (trên nền `origin/main` `e480c87194fd7ff51cb92601c36736ebc0fed02f`)
-- **Commit C++/Binary kiểm chứng (`U08-C`):** **`b554e6a213bf8aaf2c1c87657b9197137f1f4354`** (`15` tệp C++, `0` thay đổi `.uproject` / `Config/` / `Content/` / plugin; `816/816` tài sản LFS xác minh SHA-256)
+- **Commit C++/Binary kiểm chứng (`U08-C`):** **`653f34eab7f5660e1f70aba0e18dad97b4c18dc0`** (gồm commit lõi `b554e6a2` + commit gia cố tiền-push `653f34ea`; `15` tệp C++, `0` thay đổi `.uproject` / `Config/` / `Content/` / plugin; `816/816` tài sản LFS xác minh SHA-256)
 - **Phạm vi điều chỉnh đã duyệt (`U08-Q6`):** Hệ thống 6 nhiệm vụ (`U08.02`, NPC/nhật ký `[J]`) và chia sẻ mục tiêu nhiệm vụ (`U08.06`) giữ trạng thái **`DEFERRED`** theo chỉ đạo của người dùng; toàn bộ vòng PvE `U08.01`, `U08.03`, `U08.04`, `U08.05`, Checkpoint/Chết/Hồi sinh (`U08.06`) và UI lỗi (`U08.07`) hoàn thiện & kiểm chứng trực tuyến đầy đủ.
 
 ---
@@ -29,21 +29,27 @@
      - `AnimeMMORPG.U08.C.InventorySkillAndRespawnWidgets`: Dựng đủ 3 widget thuần C++ trên `ULocalPlayer` thật, xác minh 4 tab túi/trang bị/rương/kho thưởng, banner `[KHO DAY]`, nâng bậc kỹ năng `4001` (`2→3`) & phân lại điểm miễn phí qua `[K]`, và nội dung Checkpoint trên màn hình Hồi sinh.
      - `AnimeMMORPG.U08.C.ErrorBannerAndDisconnectRedaction`: Kiểm tra 10 mã lỗi bắt buộc đều có tiền tố phi-màu sắc rõ ràng và lọc sạch `100%` `U07_SERVER_KEY`, `U07_ADMIN_KEY`, `Bearer` token.
 
+7. **Gia cố lớp lõi sau kiểm toán tiền-push (`653f34ea`):**
+   - `U01PlayerController.cpp`: Đảm bảo `SyncU08RespawnOverlay` gọi `ResumePlaying()` khi đóng màn hình Hồi sinh nếu nhân vật chết trong lúc đang mở `[I]`/`[K]` (triệt tiêu nguy cơ kẹt khóa di chuyển sau hồi sinh) và yêu cầu `bHydrated == true` khi mở `[I]` (cô lập tuyệt đối các map lab U01–U06).
+   - `U08PvEWorldSubsystem.cpp`: Chặn nhân vật đang chết (`bDead`) thực hiện RPC nâng bậc/respec/mặc đồ/chuyển kho/nhận kho thưởng, kiểm tra allowlist `TargetContainer` (`bag`/`bank`/`equipped`) ngay trên Game Server và đẩy banner `ERR_RESPAWN_COOLDOWN` khi bấm hồi sinh sớm trước 5 giây.
+   - `U08InventoryWidget.h/.cpp`: Chỉ gọi `RefreshUI()` trong `NativeTick` khi `StateVersion`, `ErrorSeq`, số lượng vật phẩm, `MaxHP`, nghề hoặc `RuleSet` thay đổi.
+   - `U08UITests.cpp`: Bổ sung assertion kiểm chứng trực tiếp chặn `bDead`, chặn `TargetContainer` giả và banner `ERR_RESPAWN_COOLDOWN`.
+
 ---
 
 ## 2. Kết quả Build, Automation, Backend & Live E2E
 
 | Hạng mục kiểm chứng | Kết quả | Bằng chứng (`Artifacts/U08/U08-C/...`) |
 | :--- | :---: | :--- |
-| **Backend Unit Tests (`-W error`)** | **`15 / 15` PASS (`0` warnings)** | `backend-test-1.log` (`10` U07 + `5` U08, `12,784 s`, Python `3.13.9` + SQLite `3.50.4` WAL) |
-| **Build Editor Win64 (`LocalSDK` MSVC `14.51.36231`)** | **PASS (`exit 0`)** | `build-editor-5.log` (`24,53 s`), DLL SHA-256 `330f23d262b28d9922e426de3f1897d3f9c1b62aa2b4945bce34009c36c24782` |
-| **UE Automation Regression (trên DLL cuối)** | **`177 / 177` PASS (`0` fail)** | `Automation-3/automation-summary.json` (`168` U00–U07 + `3` U08.A1 + `4` U08.B + `2` U08.C, `20,99 s`) |
-| **Live E2E Full PvE Loop (`E1–E7`)** | **`7 / 7` GATES PASS (`0` leaks)** | `E2E-7/e2e-summary.json` + `E2E-7/sqlite-audit.json` (`1m06s`, `13` giao dịch `committed`, `99` bút toán ledger) |
-| **Build Game Win64 Development** | **PASS (`exit 0`)** | `build-game-1.log` (`112,92 s`), `.exe` SHA-256 `131218eee0698f7e915f21648f6e5135a0c19bba24cbd607073e6b3a70e414cd` |
-| **Package Win64 (`BuildCookRun` 4 map)** | **PASS (`exit 0`)** | `package-1.log` (`55,38 s`), `48` tệp / `1.047,20 MB`, khớp nguyên byte `.exe`, `0` tệp Backend/DB, `0` bí mật |
-| **Packaged Map Smoke (`Start-Process -Wait`)** | **`4 / 4` PASS** | `Smoke-2/smoke-summary.json` (`L_Boot` `3,38 s`, `L_CharacterCombatLab` `3,38 s`, `L_NetworkLab` `3,36 s`, `L_U08_PvESlice` `3,38 s`; `u07LogLines = 0`) |
+| **Backend Unit Tests (`-W error`)** | **`15 / 15` PASS (`0` warnings)** | `backend-test-3.log` (`10` U07 + `5` U08, `14,097 s`, Python `3.13.9` + SQLite `3.50.4` WAL; giữ `backend-test-1..2.log`) |
+| **Build Editor Win64 (`LocalSDK` MSVC `14.51.36231`)** | **PASS (`exit 0`)** | `build-editor-6.log` (`32,49 s`), DLL SHA-256 `b74c454050b3d731fdfc6e58d1e28814d0cd0d3724f1e3dda32c21238e3532b4` |
+| **UE Automation Regression (trên DLL cuối)** | **`177 / 177` PASS (`0` fail)** | `Automation-4/automation-summary.json` (`168` U00–U07 + `3` U08.A1 + `4` U08.B + `2` U08.C, `15,12 s`) |
+| **Live E2E Full PvE Loop (`E1–E7`)** | **`7 / 7` GATES PASS (`0` leaks)** | `E2E-8/e2e-summary.json` + `E2E-8/sqlite-audit.json` (`1m00s`, `13` giao dịch `committed`, `99` bút toán ledger) |
+| **Build Game Win64 Development** | **PASS (`exit 0`)** | `build-game-2.log` (`37,17 s`), `.exe` SHA-256 `8545be1aa36061693852c6eeb6b162cfac0680375f910a2cf7e2b56a94d2dd52` |
+| **Package Win64 (`BuildCookRun` 4 map)** | **PASS (`exit 0`)** | `package-2.log` (`62,17 s`), `48` tệp / `1.046,96 MB`, khớp nguyên byte `.exe`, `0` tệp Backend/DB, `0` bí mật |
+| **Packaged Map Smoke (`Start-Process -Wait`)** | **`4 / 4` PASS** | `Smoke-3/smoke-summary.json` (`L_Boot` `3,55 s`, `L_CharacterCombatLab` `3,36 s`, `L_NetworkLab` `3,34 s`, `L_U08_PvESlice` `3,35 s`; `u07LogLines = 0`) |
 
-### Chi tiết 7 cổng Live E2E (`E2E-7` — Dedicated Server + Client #1/#2 + SQLite WAL thật)
+### Chi tiết 7 cổng Live E2E (`E2E-8` — Dedicated Server + Client #1/#2 + SQLite WAL thật)
 - **`E1_JoinAndHydrate` (`PASS`):** Đăng ký mã mời → tạo Kiếm Vũ `U08Hero` → vào Dedicated Server `L_U08_PvESlice`, hydrate `Lv.1`, spawn tại Cổng Trung Tâm (`120,0 cm`).
 - **`E2_CombatDropAndCheckpoint` (`PASS`):** Hạ `MOB_MELEE_01` (`+60 XP`), nhặt Drop `[G]` (`+12 vàng`, `+1` ô túi), tương tác `[G]` lưu Checkpoint `U08_FIELD_OUTPOST`.
 - **`E3_FullBagOverflowBankEquipSkill` (`PASS`):**
@@ -68,4 +74,5 @@
    - `E2E-4`: Lỗi harness ghi đè `u08_status` trước khi ticker `0,1 s` kịp đọc lệnh `join`.
    - **`E2E-5` (lỗi thực sản phẩm đã sửa):** Phát hiện 4 chuỗi `Req.TxType` trong `U08PvEWorldSubsystem.cpp` không khớp `VALID_TX_TYPES` của Backend (`loot_pickup` → `ERR_VALIDATION`) và `HandleMoveItem` chưa tự tìm ô trống khi `TargetSlotIndex < 0`. Đã sửa ở `build-editor-5.log` và xác nhận lại bằng `Automation-3`.
    - `E2E-6`: `E1–E2` PASS; lệnh `u08_fill_bag 80` gửi 79 thao tác vượt trần 64 thao tác/giao dịch của Backend → tách làm 2 đợt (`45` → `80`) trong harness và đạt **`7/7` GATES PASS** ở **`E2E-7`**.
-4. **`Smoke-1`:** Chạy thử trong sandbox theo Quy tắc thực thi 1 bị chặn khởi chạy GUI Win32 đóng gói; chạy lại ngoài sandbox tại **`Smoke-2`** đạt **`4/4` PASS**.
+4. **`Smoke-1`:** Chạy thử trong sandbox theo Quy tắc thực thi 1 bị chặn khởi chạy GUI Win32 đóng gói; chạy lại ngoài sandbox đạt **`4/4` PASS** ở `Smoke-2` (trước gia cố) và **`Smoke-3`** (trên `Package-2` đã gia cố).
+5. **`backend-test-2.log`:** Thiếu `-t .` khi gọi `unittest discover` ngoài thư mục gốc; chạy lại chuẩn tại **`backend-test-3.log`** đạt **`15/15` PASS** (`0` warnings).

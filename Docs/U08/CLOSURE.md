@@ -10,17 +10,17 @@
 
 - **Nền `origin/main` (U07 đã khép):** `e480c87194fd7ff51cb92601c36736ebc0fed02f` (`168/168` Automation PASS, `10/10` Backend PASS, `3/3` Smoke PASS).
 - **Toolchain cố định:** UE `5.8.4` (`CL 58902052`), `LocalSDK` MSVC `14.51.36231` (compiler `14.51.36260`), Windows SDK `10.0.26100.0`, Python `3.13.9` stdlib + SQLite `3.50.4` WAL (`0` plugin UE mới, `0` gói Python bên thứ ba).
-- **Source/Binary commit kiểm chứng cuối U08 (`u08/c-ui-e2e-closure`):** **`b554e6a213bf8aaf2c1c87657b9197137f1f4354`**
+- **Source/Binary commit kiểm chứng cuối U08 (`u08/c-ui-e2e-closure`):** **`653f34eab7f5660e1f70aba0e18dad97b4c18dc0`**
   - **Tài sản LFS:** **`816 / 816`** tệp xác minh SHA-256 (`815` tệp gốc + `1` bản đồ mới `Content/AnimeMMORPG/Maps/L_U08_PvESlice.umap`, `131.893 B`, `oid sha256: cef848ce77f608a9b9615e6950ef7667abbf6eee652a844a99d0b505738378b4` lưu dưới dạng Git LFS pointer sạch).
   - **Cấu hình:** `0` thay đổi `.uproject`, `0` thay đổi `Config/DefaultEngine.ini`, chỉ bổ sung 1 mục map thứ 4 (`L_U08_PvESlice`) trong `Config/DefaultGame.ini` ở `U08-B`.
-  - **Editor Win64 Development (`U08-C/build-editor-5.log`, `exit 0`):** `UnrealEditor-AnimeMMORPG.dll` SHA-256 **`330f23d262b28d9922e426de3f1897d3f9c1b62aa2b4945bce34009c36c24782`**.
-  - **Game Win64 Development (`U08-C/build-game-1.log`, `exit 0`):** `AnimeMMORPG.exe` SHA-256 **`131218eee0698f7e915f21648f6e5135a0c19bba24cbd607073e6b3a70e414cd`**.
-  - **Package Win64 (`U08-C/package-1.log`, `BuildCookRun` 4 map, `exit 0`):** **`48` tệp (`1.047,20 MB`)**, `Package-1/Windows/AnimeMMORPG/Binaries/Win64/AnimeMMORPG.exe` khớp nguyên byte `131218ee...`, launcher `Package-1/Windows/AnimeMMORPG.exe` SHA-256 `de088f5191b0cdba77e47f71fbae8321fe128c6edde75975a34037f432a5272e`, **`0` tệp Backend/DB và `0` bí mật** trong cây Package (`Smoke-2/package-audit.json`).
-  - **Smoke 4 map đóng gói (`U08-C/Smoke-2`):** **`4 / 4 PASS`** (`L_Boot` `3,38 s`, `L_CharacterCombatLab` `3,38 s`, `L_NetworkLab` `3,36 s`, `L_U08_PvESlice` `3,38 s`; `exitCode = 0`, `worldLoaded = true`, `cleanExit = true`, `u07LogLines = 0`).
-  - **Full Automation (`U08-C/Automation-3` trên DLL cuối):** **`177 / 177 PASS`** (`0` fail, `0` notRun: `168` U00–U07 + `3` U08.A1 + `4` U08.B + `2` U08.C; `20,99 s`).
-  - **Backend Unit Tests (`U08-C/backend-test-1.log`):** **`15 / 15 PASS`** (`10` U07 + `5` U08, `0` warnings dưới `-W error`).
-  - **Live E2E (`U08-C/E2E-7`):** **`7 / 7 GATES PASS`** (`1m06s`, `13` giao dịch `committed` `state_version = 13`, `99` bút toán `asset_ledger_entries`, `0` rò rỉ bí mật trên `31` tệp).
-- **Commit khép tài liệu (`u08/c-ui-e2e-closure` HEAD):** Chỉ bổ sung/cập nhật tài liệu (`Docs/U08/REPORT-C.md`, `Docs/U08/CLOSURE.md`, `Docs/ROADMAP.md`), **`0` thay đổi C++/Content/Config**; danh tính binary kiểm chứng giữ nguyên `b554e6a2`.
+  - **Editor Win64 Development (`U08-C/build-editor-6.log`, `exit 0`):** `UnrealEditor-AnimeMMORPG.dll` SHA-256 **`b74c454050b3d731fdfc6e58d1e28814d0cd0d3724f1e3dda32c21238e3532b4`**.
+  - **Game Win64 Development (`U08-C/build-game-2.log`, `exit 0`):** `AnimeMMORPG.exe` SHA-256 **`8545be1aa36061693852c6eeb6b162cfac0680375f910a2cf7e2b56a94d2dd52`**.
+  - **Package Win64 (`U08-C/package-2.log`, `BuildCookRun` 4 map, `exit 0`):** **`48` tệp (`1.046,96 MB`)**, `Package-2/Windows/AnimeMMORPG/Binaries/Win64/AnimeMMORPG.exe` khớp nguyên byte `8545be1a...`, launcher `Package-2/Windows/AnimeMMORPG.exe` SHA-256 `de088f5191b0cdba77e47f71fbae8321fe128c6edde75975a34037f432a5272e`, **`0` tệp Backend/DB và `0` bí mật** trong cây Package (`Smoke-3/package-audit.json`).
+  - **Smoke 4 map đóng gói (`U08-C/Smoke-3`):** **`4 / 4 PASS`** (`L_Boot` `3,55 s`, `L_CharacterCombatLab` `3,36 s`, `L_NetworkLab` `3,34 s`, `L_U08_PvESlice` `3,35 s`; `exitCode = 0`, `worldLoaded = true`, `cleanExit = true`, `u07LogLines = 0`).
+  - **Full Automation (`U08-C/Automation-4` trên DLL cuối):** **`177 / 177 PASS`** (`0` fail, `0` notRun: `168` U00–U07 + `3` U08.A1 + `4` U08.B + `2` U08.C; `15,12 s`).
+  - **Backend Unit Tests (`U08-C/backend-test-3.log`):** **`15 / 15 PASS`** (`10` U07 + `5` U08, `0` warnings dưới `-W error`).
+  - **Live E2E (`U08-C/E2E-8`):** **`7 / 7 GATES PASS`** (`1m00s`, `13` giao dịch `committed` `state_version = 13`, `99` bút toán `asset_ledger_entries`, `0` rò rỉ bí mật trên `31` tệp).
+- **Commit khép tài liệu (`u08/closure-final` → `origin/main`):** Chỉ bổ sung/cập nhật tài liệu (`Docs/U08/REPORT-C.md`, `Docs/U08/CLOSURE.md`, `Docs/ROADMAP.md`), **`0` thay đổi C++/Content/Config**; danh tính binary kiểm chứng giữ nguyên `653f34ea`.
 
 ---
 
@@ -44,7 +44,7 @@
 
 1. **`U08-A1`:** `Automation-1` (`170/171`, `PvEStatsZeroLeakIntoPvP` thiếu `FTestWorldWrapper::BeginPlayInTestWorld()`) → sửa sạch `171/171` tại `Automation-2`.
 2. **`U08-B`:** `build-editor-1.log` (lệch tên trường struct ban đầu, sạch ở `build-editor-2..3.log`); `Automation-1` (`174/175`, `SpawnHeadlessFloor` thiếu `SetMobility(Movable)`, sạch `175/175` ở `Automation-2`); `Smoke-1` (gọi nhầm launcher ngoài trong sandbox, sạch `4/4` ở `Smoke-2`).
-3. **`U08-C`:** `build-editor-1..2.log` (sửa kiểu con trỏ `UTextBlock` & cảnh báo `C4458`, sạch ở `build-editor-3..5.log`); `Automation-1` (`175/177`, gắn `ULocalPlayer` cho widget test & bổ sung ánh xạ `ERR_SAFE_ZONE_REQUIRED`/`ERR_UNAUTHORIZED`, sạch `177/177` ở `Automation-2` & `Automation-3`); `E2E-1..E2E-6` (4 lỗi harness + 1 lỗi thực `tx_type`/`HandleMoveItem` đã vá ở `build-editor-5.log` + tách `u08_fill_bag` ≤ 64 ops → sạch `7/7` ở `E2E-7`); `Smoke-1` (bị sandbox chặn GUI Win32, sạch `4/4` ở `Smoke-2`).
+3. **`U08-C`:** `build-editor-1..2.log` (sửa kiểu con trỏ `UTextBlock` & cảnh báo `C4458`, sạch ở `build-editor-3..6.log`); `Automation-1` (`175/177`, gắn `ULocalPlayer` cho widget test & bổ sung ánh xạ `ERR_SAFE_ZONE_REQUIRED`/`ERR_UNAUTHORIZED`, sạch `177/177` ở `Automation-2..4`); `E2E-1..E2E-6` (4 lỗi harness + 1 lỗi thực `tx_type`/`HandleMoveItem` đã vá ở `build-editor-5.log` + tách `u08_fill_bag` ≤ 64 ops → sạch `7/7` ở `E2E-7` và **`E2E-8`** trên bản đã gia cố `653f34ea`); `backend-test-2.log` (thiếu `-t .`, sạch `15/15` ở `backend-test-3.log`); `Smoke-1` (bị sandbox chặn GUI Win32, sạch `4/4` ở `Smoke-2` và **`Smoke-3`**).
 
 ---
 
@@ -55,7 +55,7 @@
 | `U08-A0` | `u08/a0-contracts` (`884fca9a`) | `c00329a5d43f1416675ed87578adf8d9b54d59f216f43d6048d94a49eede680d` | Quyết định `U08-Q1..Q5`, `CONTRACTS.md`, `PVE_CONTENT_SPEC.md`, `catalog_manifest_v2.json`, `TEST-MATRIX.md`, `REPORT-A0.md` |
 | `U08-A1` | `u08/a1-backend-core` (`d9cb1d72`) | `61751a8c128cd5e43e1dc4031fa9fe17a9c32da806a937d802c4bbd47c1210bb` | Backend v2 (`upgrade_skill`, `respec_skills`, `equip_item`, `claim_overflow_item`), `U08PvETypes`, `U08PlayerProgressComponent` (`15/15` Backend, `171/171` Auto) |
 | `U08-B` | `u08/b-world-ai-loop` (`d33c375d`) | `4d1b5d07d8867017e3783ae84a06944743f1470de0f26839dc8ef30112819c8e` | `U08-Q6` deferral, AI 4 archetype & 7 kỹ năng, `L_U08_PvESlice.umap` (LFS), Checkpoint/Storage/Drop (`175/175` Auto, Package + `4/4` Smoke) |
-| `U08-C` | `u08/c-ui-e2e-closure` (`b554e6a2` + commit khép tài liệu) | *(niêm phong tại `Artifacts/U08/U08-C/hashes.json` & `manifest.json`)* | UI thuần C++ (`[I]`, `[K]` nâng bậc, Hồi sinh, HUD `[G]`, banner lỗi), sửa tích hợp Server↔Backend, **`177/177` Auto**, **`15/15` Backend**, **`7/7` Live E2E**, **Package + `4/4` Smoke**, Hồ sơ khép `U08` |
+| `U08-C` | `u08/c-ui-e2e-closure` (`653f34ea` + commit khép tài liệu) | *(niêm phong tại `Artifacts/U08/U08-C/hashes.json` & `manifest.json`)* | UI thuần C++ (`[I]`, `[K]` nâng bậc, Hồi sinh, HUD `[G]`, banner lỗi), vá tích hợp Server↔Backend + gia cố tiền-push, **`177/177` Auto**, **`15/15` Backend**, **`7/7` Live E2E**, **Package + `4/4` Smoke**, Hồ sơ khép `U08` |
 
 ---
 
