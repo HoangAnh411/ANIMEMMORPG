@@ -438,6 +438,27 @@ void UU02CombatComponent::SubmitMonsterIntent(uint64 Sequence,double At,double Y
     ReceiveIntent(AnimeMMORPG::U03::ECommand::Monster,Sequence,At,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration);
     ProcessQueuedIntents(At);
 }
+void UU02CombatComponent::ConfigureMonsterSkillsAuthority(const TArray<AnimeMMORPG::U06::FSkillDefinition>& Defs, uint8 ImmuneHardCCMask)
+{
+    if(!Model||!Character()||!Character()->HasAuthority()||!Character()->IsA<AU03Monster>())return;
+    Model->RegisterMonsterLoadout(Defs);
+    Model->SetImmuneHardCCMask(ImmuneHardCCMask);
+    Publish(Model->Time(),true);
+}
+void UU02CombatComponent::SubmitMonsterSkillIntent(uint8 Slot, uint64 Sequence, double At, double Yaw, double Pitch)
+{
+    if(!Character()||!Character()->HasAuthority()||!Character()->IsA<AU03Monster>())return;
+    ReceiveIntent(AnimeMMORPG::U03::ECommand::Monster,Sequence,At,Yaw,Snapshot.PawnId,Snapshot.LifeGeneration,FVector2D::ZeroVector,Pitch,Slot);
+    ProcessQueuedIntents(At);
+}
+bool UU02CombatComponent::IsMonsterSkillReady(uint8 Slot, double Now) const
+{
+    if(!Model)return false;
+    const auto SlotId=Model->Loadout().GetSlot(Slot);
+    const auto* RawDef=SlotId.IsValid()?Model->Registry().FindByCode(SlotId.Code):nullptr;
+    if(!RawDef||!RawDef->IsValid())return false;
+    return Model->SkillCooldowns().IsReady(*RawDef,Now);
+}
 bool UU02CombatComponent::ResetEncounterCombat(double Now)
 {
     if(!Model||!Character()->HasAuthority()||Now<Model->Time())return false;

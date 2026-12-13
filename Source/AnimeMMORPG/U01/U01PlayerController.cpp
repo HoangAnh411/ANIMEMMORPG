@@ -9,6 +9,7 @@
 #include "U02/U02VitalComponent.h"
 #include "U06/U06KiemVuCatalog.h"
 #include "U06/U06SkillScreenWidget.h"
+#include "U08/U08PlayerProgressComponent.h"
 #include "U06/U06SparringArena.h"
 #include "EngineUtils.h"
 #include "U01AnimInstance.h"
@@ -496,7 +497,16 @@ void AU01PlayerController::ShoulderPressed()
 void AU01PlayerController::MenuPressed() { LockControls(EU01ControlState::Menu, TEXT("Escape")); }
 void AU01PlayerController::InteractPressed()
 {
-    if(AcceptsAction(AnimeMMORPG::U01::Interact,false)&&FixtureAllowed())ToggleInteractingFixture();
+    if (!AcceptsAction(AnimeMMORPG::U01::Interact, false)) return;
+    if (FixtureAllowed())
+    {
+        ToggleInteractingFixture();
+        return;
+    }
+    if (auto* C = Cast<AU01Character>(GetPawn()); C && C->Progress)
+    {
+        C->Progress->RequestInteract();
+    }
 }
 
 void AU01PlayerController::LockControls(EU01ControlState NewState, const TCHAR* Reason)

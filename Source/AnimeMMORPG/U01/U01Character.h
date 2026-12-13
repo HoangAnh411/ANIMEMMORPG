@@ -35,6 +35,7 @@ public:
     void ApplyCombatAuthority(bool bLocked, bool bYawLocked, double YawDegrees);
     void ApplyFeintAuthority(bool Locked) { bFeintAuthority=Locked;if(Locked){bSprintRequested=false;JumpWindow.ClearInput();} }
     void ApplyDefenseAuthority(bool Guard,double Slow) { bGuardAuthority=Guard;SlowAuthority=Slow;if(Guard)JumpWindow.ClearInput(); }
+    void SetMonsterBaseSpeedAuthority(double InSpeedCmPerSec) { MonsterBaseSpeedCmPerSec = FMath::Clamp(InSpeedCmPerSec, 50., 900.); }
     void ApplyU06MovementAuthority(double SpeedMult,bool bReload,bool bAim,double CastMoveMult)
     {
         SkillSpeedMultAuthority=FMath::Clamp(SpeedMult,0.2,1.4);
@@ -90,6 +91,7 @@ private:
     double CombatYawDegrees = 0;
     bool bGuardAuthority=false, bFeintAuthority=false;
     double SlowAuthority=0;
+    double MonsterBaseSpeedCmPerSec=300.;
     double SkillSpeedMultAuthority=1.;
     bool bReloadAuthority=false, bAimAuthority=false;
     double CastMoveSpeedMultAuthority=0.;

@@ -463,6 +463,23 @@ bool FTimelineModel::CancelUnopposed(ECutoff Reason, double T, bool Valid, TArra
     Collector.CancelAt = T; Collector.Reason = Reason; Collector.Valid = Valid;
     return Advance(T, Collector) && Collector.Accepted;
 }
+bool FTimelineModel::RegisterMonsterLoadout(const TArray<U06::FSkillDefinition>& Defs)
+{
+    if (bBarrierOpen || bAdvancing) return false;
+    LoadoutState.Profession = U06::EProfession::Monster;
+    LoadoutState.Spec = U06::ESpecTag::Base;
+    LoadoutState.Capabilities = U06::FClassCapabilities::ForProfession(U06::EProfession::Monster, U06::ESpecTag::Base);
+    for (int32 I = 0; I < U06::FLoadoutState::SlotCount; ++I)
+        LoadoutState.Slots[I] = U06::FSkillId{};
+    const int32 Count = FMath::Min<int32>(Defs.Num(), U06::FLoadoutState::SlotCount);
+    for (int32 I = 0; I < Count; ++I)
+    {
+        if (!Defs[I].IsValid()) continue;
+        SkillRegistry.Register(Defs[I]);
+        LoadoutState.Slots[I] = Defs[I].Id;
+    }
+    return true;
+}
 EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext& C)
 {
     if(C.bMonster)
@@ -470,6 +487,17 @@ EAdmission FTimelineModel::Admit(const FCombatIntent& I,const FAdmissionContext&
         if(I.Command!=ECommand::Monster)return EAdmission::Unsupported;
         if(bDead||!bGrounded||!C.bPlaying||!C.bGrounded||C.bDead||C.bHardCC||DefenseState.Locked(Now))return EAdmission::Locked;
         if(Action)return EAdmission::Busy;
+        if(I.SkillSlot!=0xFF)
+        {
+            const auto SlotId=LoadoutState.GetSlot(I.SkillSlot);
+            const auto* RawDef=SlotId.IsValid()?SkillRegistry.FindByCode(SlotId.Code):nullptr;
+            if(!RawDef||!RawDef->IsValid())return EAdmission::Unsupported;
+            if(!CooldownBook.IsReady(*RawDef,Now))return EAdmission::Cooldown;
+            CooldownBook.Spend(*RawDef,Now);
+            ClearPending();GraceEnd=0;
+            StartSkill(*RawDef,Now,I.AimYaw,I.AimPitch,I.SkillSlot,I.Direction);
+            return EAdmission::Accepted;
+        }
         ClearPending();GraceEnd=0;Start(EAction::Monster,Now,I.AimYaw);return EAdmission::Accepted;
     }
     if(I.Command==ECommand::Monster)return EAdmission::Unsupported;
@@ -692,6 +720,7 @@ EDefense FTimelineModel::DefendAtBarrier(FVector ToSource,FVector Direction,bool
 }
 bool FTimelineModel::HardAtBarrier(EHardCC Kind,double Duration)
 {
+    if(ImmuneHardCCMask & (1u << uint8(Kind)))return false;
     if(!bBarrierOpen||bDead||!DefenseState.ApplyHard(Kind,Duration,Now))return false;
     CancelAtBarrier(ECutoff::HardCC);return true;
 }

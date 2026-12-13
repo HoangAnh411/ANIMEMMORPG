@@ -115,6 +115,16 @@ public:
 
     int32 GetSkillRankForCode(int32 SkillCode) const;
     int32 CountItemsInContainer(const FString& Container) const;
+    FU07CharacterSnapshot BuildSnapshotFromCurrent() const;
+
+    // Client-callable PvE interaction & progression requests (strictly validated on Server).
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestInteract();
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestRespawn();
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestUpgradeSkill(int32 SkillCode);
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestRespecSkills();
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestEquipItem(const FString& ItemInstanceId, int32 TargetSlotIndex);
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestMoveItem(const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex = -1);
+    UFUNCTION(BlueprintCallable, Category="U08") void RequestClaimOverflowItem(const FString& ItemInstanceId);
 
     FU08ProgressUpdatedDelegate OnProgressUpdated;
     FU08ErrorBannerDelegate OnErrorBannerReceived;
@@ -134,6 +144,13 @@ private:
     UFUNCTION() void OnRep_Progress();
     UFUNCTION() void OnRep_ErrorBanner();
     UFUNCTION(Client, Reliable) void ClientReceiveErrorBanner(const FU08RepErrorBanner& Banner);
+    UFUNCTION(Server, Reliable) void ServerRequestInteract();
+    UFUNCTION(Server, Reliable) void ServerRequestRespawn();
+    UFUNCTION(Server, Reliable) void ServerRequestUpgradeSkill(int32 SkillCode);
+    UFUNCTION(Server, Reliable) void ServerRequestRespecSkills();
+    UFUNCTION(Server, Reliable) void ServerRequestEquipItem(const FString& ItemInstanceId, int32 TargetSlotIndex);
+    UFUNCTION(Server, Reliable) void ServerRequestMoveItem(const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex);
+    UFUNCTION(Server, Reliable) void ServerRequestClaimOverflowItem(const FString& ItemInstanceId);
 
     AU01Character* OwnerCharacter() const;
     void HandleRuleSetChanged(AnimeMMORPG::U06::ERuleSet NewRuleSet);

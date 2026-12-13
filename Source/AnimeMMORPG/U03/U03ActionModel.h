@@ -172,6 +172,9 @@ public:
         if (const int32* Found = SkillRanks.Find(SkillCode)) return FMath::Clamp(*Found, 1, 3);
         return 1;
     }
+    void SetImmuneHardCCMask(uint8 InMask) { ImmuneHardCCMask = InMask; }
+    uint8 GetImmuneHardCCMask() const { return ImmuneHardCCMask; }
+    bool RegisterMonsterLoadout(const TArray<U06::FSkillDefinition>& Defs);
     TArray<U06::FEffectSpec> ConsumePendingCastSelfEffects() { auto Copy = MoveTemp(PendingCastSelfEffects); PendingCastSelfEffects.Empty(); return Copy; }
 private:
     void Start(EAction Id, double T, double Yaw);
@@ -195,6 +198,7 @@ private:
     double AimStartSeconds = 0.;
     TArray<U06::FEffectSpec> PendingCastSelfEffects;
     TMap<uint32, int32> SkillRanks;
+    uint8 ImmuneHardCCMask = 0;
     EAdmission AdmitDodge(const FCombatIntent& I);
     bool bDead = false, bGrounded = true, bResolvingEvent = false, bAdvancing = false, bBarrierOpen = false;
     void DeliverBefore(double Stop, ITimelineResolver& Collector);

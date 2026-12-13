@@ -182,6 +182,9 @@ public:
     bool ResetLabCombat();
     bool ResetEncounterCombat(double At);
     void SubmitMonsterIntent(uint64 Sequence,double At,double Yaw);
+    void ConfigureMonsterSkillsAuthority(const TArray<AnimeMMORPG::U06::FSkillDefinition>& Defs, uint8 ImmuneHardCCMask = 0);
+    void SubmitMonsterSkillIntent(uint8 Slot, uint64 Sequence, double At, double Yaw, double Pitch = 0.);
+    bool IsMonsterSkillReady(uint8 Slot, double Now) const;
     void LostGround();
     void HandleDefeat(double GameplayTime);
     const FU02RepCombatSnapshot& GetCombatSnapshot() const { return Snapshot; }
@@ -206,6 +209,8 @@ private:
     friend struct FU06CAccess;
     friend struct FU06DAccess;
     friend class AU06SparringArena;
+    friend class UU08PvEWorldSubsystem;
+    friend class AU08PvEMonster;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
     UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
     UPROPERTY(Replicated) FU06RepResourceState RepResource;

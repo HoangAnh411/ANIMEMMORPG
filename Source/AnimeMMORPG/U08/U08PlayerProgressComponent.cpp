@@ -1,4 +1,5 @@
 #include "U08PlayerProgressComponent.h"
+#include "U08PvEWorldSubsystem.h"
 #include "U01/U01Character.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -166,6 +167,147 @@ int32 UU08PlayerProgressComponent::CountItemsInContainer(const FString& Containe
     for (const auto& It : RepItems)
         if (It.Container == Container) ++Count;
     return Count;
+}
+
+FU07CharacterSnapshot UU08PlayerProgressComponent::BuildSnapshotFromCurrent() const
+{
+    FU07CharacterSnapshot Snap;
+    if (const AU01Character* Char = OwnerCharacter())
+    {
+        Snap.CharacterId = Char->U07Identity.bHasPersistenceIdentity ? Char->U07Identity.CharacterId
+            : (Char->NetworkPawnId.IsValid() ? Char->NetworkPawnId.ToString() : Char->GetName());
+        Snap.Name = Char->U07Identity.bHasPersistenceIdentity ? Char->U07Identity.CharacterName : Char->GetName();
+        if (Char->Combat)
+        {
+            const auto& L = Char->Combat->GetU06Loadout();
+            Snap.Profession = L.Profession;
+            Snap.SpecTag = L.Spec;
+            Snap.SlotCodes = L.SlotCodes;
+        }
+    }
+    Snap.Level = Summary.Level;
+    Snap.XP = Summary.XP;
+    Snap.SkillPointsUnspent = Summary.SkillPointsUnspent;
+    Snap.StateVersion = Summary.StateVersion;
+    Snap.RespawnMap = TEXT("/Game/AnimeMMORPG/Maps/L_U08_PvESlice");
+    Snap.RespawnAnchorId = Summary.RespawnAnchorId.IsEmpty() ? TEXT("U08_HUB_GATE") : Summary.RespawnAnchorId;
+    Snap.Wallets.Add({ TEXT("gold"), Summary.GoldBalance });
+    Snap.SkillRanks = RepSkillRanks;
+    Snap.Items = RepItems;
+    Snap.Quests = RepQuests;
+    return Snap;
+}
+
+void UU08PlayerProgressComponent::RequestInteract()
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestInteract_Implementation();
+        else ServerRequestInteract();
+    }
+}
+
+void UU08PlayerProgressComponent::RequestRespawn()
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestRespawn_Implementation();
+        else ServerRequestRespawn();
+    }
+}
+
+void UU08PlayerProgressComponent::RequestUpgradeSkill(int32 SkillCode)
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestUpgradeSkill_Implementation(SkillCode);
+        else ServerRequestUpgradeSkill(SkillCode);
+    }
+}
+
+void UU08PlayerProgressComponent::RequestRespecSkills()
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestRespecSkills_Implementation();
+        else ServerRequestRespecSkills();
+    }
+}
+
+void UU08PlayerProgressComponent::RequestEquipItem(const FString& ItemInstanceId, int32 TargetSlotIndex)
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestEquipItem_Implementation(ItemInstanceId, TargetSlotIndex);
+        else ServerRequestEquipItem(ItemInstanceId, TargetSlotIndex);
+    }
+}
+
+void UU08PlayerProgressComponent::RequestMoveItem(const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex)
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestMoveItem_Implementation(ItemInstanceId, TargetContainer, TargetSlotIndex);
+        else ServerRequestMoveItem(ItemInstanceId, TargetContainer, TargetSlotIndex);
+    }
+}
+
+void UU08PlayerProgressComponent::RequestClaimOverflowItem(const FString& ItemInstanceId)
+{
+    if (AU01Character* Char = OwnerCharacter())
+    {
+        if (Char->HasAuthority()) ServerRequestClaimOverflowItem_Implementation(ItemInstanceId);
+        else ServerRequestClaimOverflowItem(ItemInstanceId);
+    }
+}
+
+void UU08PlayerProgressComponent::ServerRequestInteract_Implementation()
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandlePlayerInteract(Char);
+}
+
+void UU08PlayerProgressComponent::ServerRequestRespawn_Implementation()
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandlePlayerRespawn(Char);
+}
+
+void UU08PlayerProgressComponent::ServerRequestUpgradeSkill_Implementation(int32 SkillCode)
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandleUpgradeSkill(Char, SkillCode);
+}
+
+void UU08PlayerProgressComponent::ServerRequestRespecSkills_Implementation()
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandleRespecSkills(Char);
+}
+
+void UU08PlayerProgressComponent::ServerRequestEquipItem_Implementation(const FString& ItemInstanceId, int32 TargetSlotIndex)
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandleEquipItem(Char, ItemInstanceId, TargetSlotIndex);
+}
+
+void UU08PlayerProgressComponent::ServerRequestMoveItem_Implementation(const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex)
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandleMoveItem(Char, ItemInstanceId, TargetContainer, TargetSlotIndex);
+}
+
+void UU08PlayerProgressComponent::ServerRequestClaimOverflowItem_Implementation(const FString& ItemInstanceId)
+{
+    if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            PvE->HandleClaimOverflowItem(Char, ItemInstanceId);
 }
 
 void UU08PlayerProgressComponent::HandleRuleSetChanged(AnimeMMORPG::U06::ERuleSet /*NewRuleSet*/)

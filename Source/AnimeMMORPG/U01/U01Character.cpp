@@ -113,7 +113,7 @@ float UU01CharacterMovement::GetMaxSpeed() const
         }
         return 0.f;
     }
-    const double Base = (CharacterOwner && CharacterOwner->IsA<AU03Monster>()) ? 300.
+    const double Base = (CharacterOwner && CharacterOwner->IsA<AU03Monster>()) ? MonsterBaseSpeedCmPerSec
         : bGuardAuthority ? 200.
         : bAimAuthority ? 250.
         : bReloadAuthority ? 300.
