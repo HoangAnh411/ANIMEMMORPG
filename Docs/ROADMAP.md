@@ -188,7 +188,7 @@ Cổng: hai nghề có cách đối phó lẫn nhau; đổi build không để s
 
 Phụ thuộc: U06.
 
-**Trạng thái hiện hành: U07 HOÀN TẤT KỸ THUẬT `U07.01–U07.07` (`READY_FOR_CLOSURE_REVIEW` · 2026-12-12)** trên source kiểm chứng `bc5a34db7650fc52a5c1f0751188abdd6009227a` (`168/168` Automation PASS gồm `164/164` U00–U06 + `4/4` U07, `10/10` Backend Unit Tests PASS, `U07-B/NetAuth-2` `17/17` PASS, `U07-C/Resilience-2` `4/4` cổng thảm họa `C1–C4` PASS, Package Win64 `48` tệp + `3/3` Smoke PASS + `0` rò rỉ bí mật) theo các quyết định **U07-Q1..Q5** (`0` plugin mới, chỉ thêm module UE `"HTTP"`, opt-in `-U07BackendUrl=`). **U08 chưa bắt đầu** (chờ duyệt & đồng bộ nhánh `u07/c-resilience-closure` lên `origin/main`). [Quyết định U07](U07/DECISIONS.md) · [Hợp đồng U07](U07/CONTRACTS.md) · [Hồ sơ khép U07](U07/CLOSURE.md)
+**Trạng thái hiện hành: U07 ĐÃ KHÉP TRÊN `origin/main` (2026-12-13)** trên source kiểm chứng `bc5a34db7650fc52a5c1f0751188abdd6009227a` (`168/168` Automation PASS gồm `164/164` U00–U06 + `4/4` U07, `10/10` Backend Unit Tests PASS, `U07-B/NetAuth-2` `17/17` PASS, `U07-C/Resilience-2` `4/4` cổng thảm họa `C1–C4` PASS, Package Win64 `48` tệp + `3/3` Smoke PASS + `0` rò rỉ bí mật) theo các quyết định **U07-Q1..Q5** (`0` plugin mới, chỉ thêm module UE `"HTTP"`, opt-in `-U07BackendUrl=`). **U08 chưa bắt đầu.** [Quyết định U07](U07/DECISIONS.md) · [Hợp đồng U07](U07/CONTRACTS.md) · [Hồ sơ khép U07](U07/CLOSURE.md)
 
 Trước U07.01, chốt ranh giới game server, xác thực và lưu dữ liệu; hợp đồng API/quyền truy cập, lỗi và giao dịch. Chọn backend theo yêu cầu đã đo; không mặc định UObject replication là lưu bền hoặc client được ghi tài sản trực tiếp.
 

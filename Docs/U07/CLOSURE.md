@@ -1,8 +1,8 @@
-# Hồ sơ khép U07 (`READY_FOR_CLOSURE_REVIEW` · 2026-12-12)
+# Hồ sơ khép U07 (`CLOSED ON MAIN` · 2026-12-13)
 
 **U07 (Tài khoản và lưu dữ liệu: `U07.01–U07.07`) đã hoàn tất toàn bộ 4 đợt bàn giao cô lập (`U07-A0`, `U07-A1`, `U07-B`, `U07-C`), vượt qua mọi cổng bắt buộc: `168/168` Automation PASS (`164/164` hồi quy `U00–U06` + `4/4` `U07`), `10/10` Backend Unit Tests PASS, Live E2E `17/17` PASS (`Backend + Dedicated Server + 2 Client`), chuỗi 4 cổng thảm họa trực tuyến `C1–C4` (`taskkill /F` Dedicated Server trước & sau commit giữa lúc thưởng, sao lưu nóng & khôi phục thử sau phá hủy DB/WAL, audit `U07.07` + quét `0` rò rỉ bí mật trên toàn bộ log/`Saved/`/`Package-1`), Package Win64 `48` tệp + `3/3` Map Smoke PASS.** [Roadmap](../ROADMAP.md) · [Quyết định U07-Q1..Q5](DECISIONS.md) · [Hợp đồng API/Schema](CONTRACTS.md)
 
-**Trạng thái đồng bộ remote:** Hồ sơ đang niêm phong trên nhánh cô lập `u07/c-resilience-closure` chờ người dùng duyệt trước khi merge/push lên `origin/main` (chưa bắt đầu `U08`).
+**U08 chưa bắt đầu** (nhánh `u07/closure-final` đã được phê duyệt đồng bộ fast-forward lên `origin/main` với 0 thay đổi C++/Content/Config so với mốc binary kiểm chứng `bc5a34db`).
 
 ---
 
@@ -19,7 +19,7 @@
   - **Backend Unit Tests (`U07-C/backend-test-1.log`):** **`10 / 10 PASS`** (`0` warnings).
   - **Live E2E Auth & Build Sync (`U07-B/NetAuth-2`):** **`17 / 17 PASS`** (`0` secret leaks).
   - **Live Disaster & Resilience (`U07-C/Resilience-2`):** **`4 / 4 GATES PASS`** (`C1`, `C2`, `C3`, `C4`; `0` secret leaks trên `54` tệp).
-- **Commit khép tài liệu (`u07/c-resilience-closure` HEAD):** Chỉ bổ sung/cập nhật tài liệu (`Docs/U07/REPORT-C.md`, `Docs/U07/CLOSURE.md`, `Docs/ROADMAP.md`), **`0` thay đổi C++/Content/Config**; danh tính binary kiểm chứng giữ nguyên `bc5a34db`.
+- **Commit khép tài liệu (`u07/closure-final` → `origin/main`):** Chỉ bổ sung/cập nhật tài liệu (`Docs/U07/REPORT-C.md`, `Docs/U07/CLOSURE.md`, `Docs/ROADMAP.md`), **`0` thay đổi C++/Content/Config**; danh tính binary kiểm chứng giữ nguyên `bc5a34db`.
 
 ---
 
@@ -54,4 +54,5 @@
 | `U07-A0` | `u07/a0-contracts` (`1395875c`) | 6 | `f4aa62df482b0a2a46ab213733d96cdf6729a6cf35a89000cdc91f7f2363000b` | Quyết định `U07-Q1..Q5`, `CONTRACTS.md`, `schema_v1.sql`, `catalog_manifest_v1.json`, `TEST-MATRIX.md` |
 | `U07-A1` | `u07/a1-backend` (`6017e4e9`) | 17 | `c3a3a8631c8019ed5da861b3027adee7a6d11df01c663634b4be20b6e1ef3f42` | Dịch vụ Backend Python 3.13 + SQLite WAL, Migration, Backup/Restore, Admin CLI (`10/10` PASS) |
 | `U07-B` | `u07/b-ue-integration` (`7a47ad0b`) | 48 | `08a494bc1f1b9b9c648eb7cfdca6257b300670da1f52248e97911cd5a9300cad` | Tích hợp UE Dedicated Server + Client UI + Build Persistence (`167/167` Auto, `17/17` Live E2E, Package, `3/3` Smoke) |
-| `U07-C` | `u07/c-resilience-closure` (`bc5a34db` / closure docs) | *(xem `U07-C/manifest.json`)* | *(niêm phong tại `Artifacts/U07/U07-C/hashes.json`)* | Cổng thảm họa `C1–C4` (`Resilience-2`), `168/168` Auto, `10/10` Backend, Package + `3/3` Smoke, `0` rò rỉ bí mật, Hồ sơ khép U07 |
+| `U07-C` | `u07/c-resilience-closure` (`bc5a34db` / `691c1484`) | 40 | `5cb7ad3b3220dbfdc639b6b581bf752f88f69ee809481eafb55c94ee0ed81806` | Cổng thảm họa `C1–C4` (`Resilience-2`), `168/168` Auto, `10/10` Backend, Package + `3/3` Smoke, `0` rò rỉ bí mật, Hồ sơ khép U07 |
+| `U07-Push-01` | `u07/closure-final` → `origin/main` | *(chứng thực push)* | Xem `Artifacts/U07/U07-Push-01/REPORT.md` | Chứng thực push `--atomic` fast-forward lên `origin/main` + `origin/u07/closure-final` |
