@@ -414,14 +414,28 @@ bool Base64UrlDecode(const FString& Encoded, TArray<uint8>& OutBytes)
 FString SignJoinTicket(const FU07JoinTicketPayload& Payload, const FString& HmacSecret)
 {
     // Exact canonical sorted-key JSON matching Backend/U07/security.py::canonical_json:
-    // Keys sorted alphabetically: acc, cid, exp, iat, jti, sid, srv, v
-    const FString Canonical = FString::Printf(
-        TEXT("{\"acc\":%s,\"cid\":%s,\"exp\":%lld,\"iat\":%lld,\"jti\":%s,\"sid\":%s,\"srv\":%s,\"v\":%d}"),
+    // Keys sorted alphabetically: acc, cid, exp, iat, [inst], jti, [mode], [pty], sid, srv, v
+    FString Canonical = FString::Printf(
+        TEXT("{\"acc\":%s,\"cid\":%s,\"exp\":%lld,\"iat\":%lld,"),
         *QuoteJsonString(Payload.AccountId),
         *QuoteJsonString(Payload.CharacterId),
         Payload.ExpiresAtEpoch,
-        Payload.IssuedAtEpoch,
-        *QuoteJsonString(Payload.Jti),
+        Payload.IssuedAtEpoch);
+    if (!Payload.InstanceId.IsEmpty())
+    {
+        Canonical += FString::Printf(TEXT("\"inst\":%s,"), *QuoteJsonString(Payload.InstanceId));
+    }
+    Canonical += FString::Printf(TEXT("\"jti\":%s,"), *QuoteJsonString(Payload.Jti));
+    if (!Payload.InstanceMode.IsEmpty())
+    {
+        Canonical += FString::Printf(TEXT("\"mode\":%s,"), *QuoteJsonString(Payload.InstanceMode));
+    }
+    if (!Payload.PartyId.IsEmpty())
+    {
+        Canonical += FString::Printf(TEXT("\"pty\":%s,"), *QuoteJsonString(Payload.PartyId));
+    }
+    Canonical += FString::Printf(
+        TEXT("\"sid\":%s,\"srv\":%s,\"v\":%d}"),
         *QuoteJsonString(Payload.SessionId),
         *QuoteJsonString(Payload.ServerId),
         Payload.Version);
@@ -517,6 +531,9 @@ bool VerifyJoinTicket(
     OutPayload.Version = Ver;
     OutPayload.IssuedAtEpoch = static_cast<int64>(IatVal);
     OutPayload.ExpiresAtEpoch = static_cast<int64>(ExpVal);
+    Obj->TryGetStringField(TEXT("inst"), OutPayload.InstanceId);
+    Obj->TryGetStringField(TEXT("pty"), OutPayload.PartyId);
+    Obj->TryGetStringField(TEXT("mode"), OutPayload.InstanceMode);
 
     if (!ExpectedServerId.IsEmpty() && OutPayload.ServerId != ExpectedServerId)
         return Fail(401, TEXT("ERR_TICKET_INVALID"), TEXT("Join Ticket không dành cho máy chủ này."));

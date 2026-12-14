@@ -471,10 +471,15 @@ void UU07BackendSubsystem::DeleteCharacter(const FString& CharacterId, TFunction
 void UU07BackendSubsystem::RequestJoinTicket(
     const FString& CharacterId,
     const FString& InTargetServerId,
-    TFunction<void(bool, const FU07JoinTicketResponse&, const FU07ApiError&)> Callback)
+    TFunction<void(bool, const FU07JoinTicketResponse&, const FU07ApiError&)> Callback,
+    const FString& RequestedInstanceId)
 {
     auto Body = MakeShared<FJsonObject>();
     Body->SetStringField(TEXT("target_server_id"), InTargetServerId.IsEmpty() ? TargetServerId : InTargetServerId);
+    if (!RequestedInstanceId.IsEmpty())
+    {
+        Body->SetStringField(TEXT("requested_instance_id"), RequestedInstanceId);
+    }
 
     TWeakObjectPtr<UU07BackendSubsystem> WeakThis(this);
     SendHttpJsonRequest(TEXT("POST"), FString::Printf(TEXT("/api/v1/characters/%s/join-ticket"), *CharacterId), Body, true, false,
@@ -488,6 +493,9 @@ void UU07BackendSubsystem::RequestJoinTicket(
                 Data->TryGetStringField(TEXT("expires_at_utc"), Resp.ExpiresAtUtc);
                 Data->TryGetStringField(TEXT("server_address"), Resp.ServerAddress);
                 Data->TryGetStringField(TEXT("target_server_id"), Resp.TargetServerId);
+                Data->TryGetStringField(TEXT("instance_id"), Resp.InstanceId);
+                Data->TryGetStringField(TEXT("party_id"), Resp.PartyId);
+                Data->TryGetStringField(TEXT("mode"), Resp.InstanceMode);
             }
             const bool bGood = bOk && !Resp.Ticket.IsEmpty() && !Resp.ServerAddress.IsEmpty();
             if (WeakThis.IsValid())
@@ -526,6 +534,363 @@ bool UU07BackendSubsystem::TravelToServerWithTicket(APlayerController* PC, const
     EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
     PC->ClientTravel(Url, ETravelType::TRAVEL_Absolute);
     return true;
+}
+
+namespace
+{
+void ParseU09PartyObject(const TSharedPtr<FJsonObject>& Obj, FU09PartySnapshot& Out)
+{
+    Out = FU09PartySnapshot{};
+    if (!Obj.IsValid()) return;
+    Obj->TryGetStringField(TEXT("party_id"), Out.PartyId);
+    Obj->TryGetStringField(TEXT("leader_character_id"), Out.LeaderCharacterId);
+    Obj->TryGetNumberField(TEXT("max_size"), Out.MaxSize);
+    const TArray<TSharedPtr<FJsonValue>>* MembersArr = nullptr;
+    if (Obj->TryGetArrayField(TEXT("members"), MembersArr) && MembersArr)
+    {
+        for (const auto& Val : *MembersArr)
+        {
+            const TSharedPtr<FJsonObject>* MObj = nullptr;
+            if (!Val.IsValid() || !Val->TryGetObject(MObj) || !MObj) continue;
+            FU09PartyMemberInfo M;
+            (*MObj)->TryGetStringField(TEXT("character_id"), M.CharacterId);
+            (*MObj)->TryGetStringField(TEXT("name"), M.Name);
+            int32 Prof = 0;
+            (*MObj)->TryGetNumberField(TEXT("profession"), Prof);
+            M.Profession = static_cast<uint8>(Prof);
+            M.bIsLeader = (M.CharacterId == Out.LeaderCharacterId);
+            Out.Members.Add(MoveTemp(M));
+        }
+    }
+}
+
+void ParseU09InstanceObject(const TSharedPtr<FJsonObject>& Obj, FU09InstanceAssignment& Out, TArray<FString>* OutMembers = nullptr)
+{
+    Out = FU09InstanceAssignment{};
+    if (!Obj.IsValid()) return;
+    Obj->TryGetStringField(TEXT("instance_id"), Out.InstanceId);
+    Obj->TryGetStringField(TEXT("mode"), Out.Mode);
+    Obj->TryGetStringField(TEXT("party_id"), Out.PartyId);
+    Obj->TryGetStringField(TEXT("server_id"), Out.ServerId);
+    Obj->TryGetStringField(TEXT("server_address"), Out.ServerAddress);
+    Obj->TryGetStringField(TEXT("state"), Out.State);
+    Out.bHasAssignment = !Out.InstanceId.IsEmpty();
+    if (OutMembers)
+    {
+        OutMembers->Empty();
+        const TArray<TSharedPtr<FJsonValue>>* Arr = nullptr;
+        if (Obj->TryGetArrayField(TEXT("member_character_ids"), Arr) && Arr)
+        {
+            for (const auto& Val : *Arr)
+            {
+                FString Cid;
+                if (Val.IsValid() && Val->TryGetString(Cid) && !Cid.IsEmpty()) OutMembers->Add(Cid);
+            }
+        }
+    }
+}
+} // namespace
+
+void UU07BackendSubsystem::PartyCreate(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/create"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartySnapshot Snap;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* PObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("party"), PObj) && PObj) ParseU09PartyObject(*PObj, Snap);
+            }
+            if (Cb) Cb(bOk, Snap, Err);
+        });
+}
+
+void UU07BackendSubsystem::PartyInvite(const FString& CharacterId, const FString& TargetCharacterName, TFunction<void(bool, const FU09PartyInviteInfo&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    Body->SetStringField(TEXT("target_character_name"), TargetCharacterName);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/invite"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartyInviteInfo Inv;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* IObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("invite"), IObj) && IObj)
+                {
+                    (*IObj)->TryGetStringField(TEXT("invite_id"), Inv.InviteId);
+                    (*IObj)->TryGetStringField(TEXT("party_id"), Inv.PartyId);
+                    (*IObj)->TryGetStringField(TEXT("from_character_id"), Inv.FromCharacterId);
+                    (*IObj)->TryGetStringField(TEXT("from_name"), Inv.FromName);
+                    (*IObj)->TryGetStringField(TEXT("expires_at_utc"), Inv.ExpiresAtUtc);
+                }
+            }
+            if (Cb) Cb(bOk, Inv, Err);
+        });
+}
+
+void UU07BackendSubsystem::PartyRespond(const FString& CharacterId, const FString& InviteId, bool bAccept, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    Body->SetStringField(TEXT("invite_id"), InviteId);
+    Body->SetBoolField(TEXT("accept"), bAccept);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/respond"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartySnapshot Snap;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* PObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("party"), PObj) && PObj) ParseU09PartyObject(*PObj, Snap);
+            }
+            if (Cb) Cb(bOk, Snap, Err);
+        });
+}
+
+void UU07BackendSubsystem::PartyLeave(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/leave"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartySnapshot Snap;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* PObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("party"), PObj) && PObj) ParseU09PartyObject(*PObj, Snap);
+            }
+            if (Cb) Cb(bOk, Snap, Err);
+        });
+}
+
+void UU07BackendSubsystem::PartyKick(const FString& CharacterId, const FString& TargetCharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    Body->SetStringField(TEXT("target_character_id"), TargetCharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/kick"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartySnapshot Snap;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* PObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("party"), PObj) && PObj) ParseU09PartyObject(*PObj, Snap);
+            }
+            if (Cb) Cb(bOk, Snap, Err);
+        });
+}
+
+void UU07BackendSubsystem::PartyDisband(const FString& CharacterId, TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/party/disband"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::FetchPartyMe(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU09InstanceAssignment&, const FU07ApiError&)> Callback)
+{
+    SendHttpJsonRequest(TEXT("GET"), FString::Printf(TEXT("/api/v1/party/me?character_id=%s"), *CharacterId), nullptr, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PartySnapshot Snap;
+            FU09InstanceAssignment Assign;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* PObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("party"), PObj) && PObj) ParseU09PartyObject(*PObj, Snap);
+                const TArray<TSharedPtr<FJsonValue>>* InvArr = nullptr;
+                if (Data->TryGetArrayField(TEXT("pending_invites_received"), InvArr) && InvArr)
+                {
+                    for (const auto& Val : *InvArr)
+                    {
+                        const TSharedPtr<FJsonObject>* IObj = nullptr;
+                        if (!Val.IsValid() || !Val->TryGetObject(IObj) || !IObj) continue;
+                        FU09PartyInviteInfo Inv;
+                        (*IObj)->TryGetStringField(TEXT("invite_id"), Inv.InviteId);
+                        (*IObj)->TryGetStringField(TEXT("party_id"), Inv.PartyId);
+                        (*IObj)->TryGetStringField(TEXT("from_character_id"), Inv.FromCharacterId);
+                        (*IObj)->TryGetStringField(TEXT("from_name"), Inv.FromName);
+                        (*IObj)->TryGetStringField(TEXT("expires_at_utc"), Inv.ExpiresAtUtc);
+                        Snap.PendingInvites.Add(MoveTemp(Inv));
+                    }
+                }
+                const TSharedPtr<FJsonObject>* AObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("active_instance"), AObj) && AObj) ParseU09InstanceObject(*AObj, Assign);
+            }
+            if (Cb) Cb(bOk, Snap, Assign, Err);
+        });
+}
+
+void UU07BackendSubsystem::StartDungeonInstance(const FString& CharacterId, EU09DungeonMode Mode, TFunction<void(bool, const FU09InstanceAssignment&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    Body->SetStringField(TEXT("mode"), Mode == EU09DungeonMode::StorySolo ? TEXT("story_solo") : TEXT("group4"));
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/instances/dungeon/start"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09InstanceAssignment Assign;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* IObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("instance"), IObj) && IObj) ParseU09InstanceObject(*IObj, Assign);
+            }
+            if (Cb) Cb(bOk && Assign.bHasAssignment, Assign, Err);
+        });
+}
+
+void UU07BackendSubsystem::PvPQueueJoin(const FString& CharacterId, TFunction<void(bool, const FU09PvPQueueStatus&, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/pvp/queue/join"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PvPQueueStatus Q;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetStringField(TEXT("status"), Q.Status);
+                Data->TryGetNumberField(TEXT("queue_position"), Q.QueuePosition);
+                const TSharedPtr<FJsonObject>* IObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("instance"), IObj) && IObj)
+                {
+                    (*IObj)->TryGetStringField(TEXT("instance_id"), Q.InstanceId);
+                    (*IObj)->TryGetStringField(TEXT("server_address"), Q.ServerAddress);
+                    (*IObj)->TryGetStringField(TEXT("server_id"), Q.TargetServerId);
+                }
+            }
+            if (Cb) Cb(bOk, Q, Err);
+        });
+}
+
+void UU07BackendSubsystem::PvPQueueLeave(const FString& CharacterId, TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/api/v1/pvp/queue/leave"), Body, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::FetchPvPQueueStatus(const FString& CharacterId, TFunction<void(bool, const FU09PvPQueueStatus&, const FU07ApiError&)> Callback)
+{
+    SendHttpJsonRequest(TEXT("GET"), FString::Printf(TEXT("/api/v1/pvp/queue/status?character_id=%s"), *CharacterId), nullptr, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09PvPQueueStatus Q;
+            if (bOk && Data.IsValid())
+            {
+                Data->TryGetStringField(TEXT("status"), Q.Status);
+                Data->TryGetNumberField(TEXT("queue_position"), Q.QueuePosition);
+                Data->TryGetStringField(TEXT("instance_id"), Q.InstanceId);
+                Data->TryGetStringField(TEXT("server_address"), Q.ServerAddress);
+                Data->TryGetStringField(TEXT("target_server_id"), Q.TargetServerId);
+            }
+            if (Cb) Cb(bOk, Q, Err);
+        });
+}
+
+void UU07BackendSubsystem::FetchActiveAssignment(const FString& CharacterId, TFunction<void(bool, const FU09InstanceAssignment&, const FU07ApiError&)> Callback)
+{
+    SendHttpJsonRequest(TEXT("GET"), FString::Printf(TEXT("/api/v1/characters/%s/active-assignment"), *CharacterId), nullptr, true, false,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09InstanceAssignment Assign;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* AObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("assignment"), AObj) && AObj) ParseU09InstanceObject(*AObj, Assign);
+            }
+            if (Cb) Cb(bOk, Assign, Err);
+        });
+}
+
+void UU07BackendSubsystem::RegisterServerInstance(
+    const FString& Address,
+    const FString& Role,
+    int32 Capacity,
+    const TArray<FString>& ActiveInstanceIds,
+    TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("server_address"), Address);
+    Body->SetStringField(TEXT("role"), Role);
+    Body->SetNumberField(TEXT("capacity"), Capacity);
+    TArray<TSharedPtr<FJsonValue>> Arr;
+    for (const FString& Id : ActiveInstanceIds) Arr.Add(MakeShared<FJsonValueString>(Id));
+    Body->SetArrayField(TEXT("active_instance_ids"), Arr);
+    SendHttpJsonRequest(TEXT("POST"), TEXT("/internal/v1/servers/register"), Body, false, true,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::FetchInstanceRoster(
+    const FString& InstanceId,
+    TFunction<void(bool, const FU09InstanceAssignment&, const TArray<FString>&, const FU07ApiError&)> Callback)
+{
+    SendHttpJsonRequest(TEXT("GET"), FString::Printf(TEXT("/internal/v1/instances/%s"), *InstanceId), nullptr, false, true,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>& Data, const FU07ApiError& Err)
+        {
+            FU09InstanceAssignment Assign;
+            TArray<FString> Members;
+            if (bOk && Data.IsValid())
+            {
+                const TSharedPtr<FJsonObject>* IObj = nullptr;
+                if (Data->TryGetObjectField(TEXT("instance"), IObj) && IObj) ParseU09InstanceObject(*IObj, Assign, &Members);
+            }
+            if (Cb) Cb(bOk && Assign.bHasAssignment, Assign, Members, Err);
+        });
+}
+
+void UU07BackendSubsystem::ReportInstanceState(
+    const FString& InstanceId,
+    const FString& State,
+    const TSharedPtr<FJsonObject>& SummaryObj,
+    TOptional<bool> bBossCombat,
+    TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("state"), State);
+    if (SummaryObj.IsValid()) Body->SetObjectField(TEXT("summary"), SummaryObj);
+    if (bBossCombat.IsSet()) Body->SetBoolField(TEXT("boss_combat"), bBossCombat.GetValue());
+    SendHttpJsonRequest(TEXT("POST"), FString::Printf(TEXT("/internal/v1/instances/%s/state"), *InstanceId), Body, false, true,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (Cb) Cb(bOk, Err);
+        });
+}
+
+void UU07BackendSubsystem::ReportInstanceMemberEvent(
+    const FString& InstanceId,
+    const FString& CharacterId,
+    const FString& EventName,
+    double GraceSeconds,
+    TFunction<void(bool, const FU07ApiError&)> Callback)
+{
+    auto Body = MakeShared<FJsonObject>();
+    Body->SetStringField(TEXT("character_id"), CharacterId);
+    Body->SetStringField(TEXT("event"), EventName);
+    Body->SetNumberField(TEXT("grace_seconds"), GraceSeconds);
+    SendHttpJsonRequest(TEXT("POST"), FString::Printf(TEXT("/internal/v1/instances/%s/member-event"), *InstanceId), Body, false, true,
+        [Cb = MoveTemp(Callback)](bool bOk, int32, const TSharedPtr<FJsonObject>&, const FU07ApiError& Err)
+        {
+            if (Cb) Cb(bOk, Err);
+        });
 }
 
 // =========================================================================

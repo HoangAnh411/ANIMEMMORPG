@@ -5,6 +5,7 @@
 #include "Subsystems/WorldSubsystem.h"
 #include "TimerManager.h"
 #include "U07PersistenceTypes.h"
+#include "U09/U09Types.h"
 #include "U07BackendSubsystem.generated.h"
 
 class APlayerController;
@@ -80,8 +81,46 @@ public:
     void RequestJoinTicket(
         const FString& CharacterId,
         const FString& InTargetServerId,
-        TFunction<void(bool /*bOk*/, const FU07JoinTicketResponse&, const FU07ApiError&)> Callback);
+        TFunction<void(bool /*bOk*/, const FU07JoinTicketResponse&, const FU07ApiError&)> Callback,
+        const FString& RequestedInstanceId = FString());
     bool TravelToServerWithTicket(APlayerController* PC, const FString& ServerAddress, const FString& Ticket);
+
+    // ---------------- U09 Party / Dungeon / PvP Coordination API (/api/v1/*) ----------------
+    void PartyCreate(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback);
+    void PartyInvite(const FString& CharacterId, const FString& TargetCharacterName, TFunction<void(bool, const FU09PartyInviteInfo&, const FU07ApiError&)> Callback);
+    void PartyRespond(const FString& CharacterId, const FString& InviteId, bool bAccept, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback);
+    void PartyLeave(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback);
+    void PartyKick(const FString& CharacterId, const FString& TargetCharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU07ApiError&)> Callback);
+    void PartyDisband(const FString& CharacterId, TFunction<void(bool, const FU07ApiError&)> Callback);
+    void FetchPartyMe(const FString& CharacterId, TFunction<void(bool, const FU09PartySnapshot&, const FU09InstanceAssignment&, const FU07ApiError&)> Callback);
+    void StartDungeonInstance(const FString& CharacterId, EU09DungeonMode Mode, TFunction<void(bool, const FU09InstanceAssignment&, const FU07ApiError&)> Callback);
+    void PvPQueueJoin(const FString& CharacterId, TFunction<void(bool, const FU09PvPQueueStatus&, const FU07ApiError&)> Callback);
+    void PvPQueueLeave(const FString& CharacterId, TFunction<void(bool, const FU07ApiError&)> Callback);
+    void FetchPvPQueueStatus(const FString& CharacterId, TFunction<void(bool, const FU09PvPQueueStatus&, const FU07ApiError&)> Callback);
+    void FetchActiveAssignment(const FString& CharacterId, TFunction<void(bool, const FU09InstanceAssignment&, const FU07ApiError&)> Callback);
+
+    // ---------------- U09 Internal Server Coordination API (/internal/v1/*) ----------------
+    void RegisterServerInstance(
+        const FString& Address,
+        const FString& Role,
+        int32 Capacity,
+        const TArray<FString>& ActiveInstanceIds,
+        TFunction<void(bool, const FU07ApiError&)> Callback);
+    void FetchInstanceRoster(
+        const FString& InstanceId,
+        TFunction<void(bool, const FU09InstanceAssignment&, const TArray<FString>& /*MemberIds*/, const FU07ApiError&)> Callback);
+    void ReportInstanceState(
+        const FString& InstanceId,
+        const FString& State,
+        const TSharedPtr<FJsonObject>& SummaryObj,
+        TOptional<bool> bBossCombat,
+        TFunction<void(bool, const FU07ApiError&)> Callback);
+    void ReportInstanceMemberEvent(
+        const FString& InstanceId,
+        const FString& CharacterId,
+        const FString& EventName,
+        double GraceSeconds,
+        TFunction<void(bool, const FU07ApiError&)> Callback);
 
     // ---------------- Internal Game Server API (/internal/v1/*) ----------------
     bool VerifyJoinTicketOffline(const FString& Ticket, FU07JoinTicketPayload& OutPayload, FU07ApiError& OutError) const;

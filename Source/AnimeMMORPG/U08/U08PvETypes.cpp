@@ -1,4 +1,5 @@
 #include "U08PvETypes.h"
+#include "U09/U09Types.h"
 
 namespace AnimeMMORPG::U08
 {
@@ -132,7 +133,11 @@ const FU08PvECatalog& FU08PvECatalog::Get()
 
 const FU08ItemDefinition* FU08PvECatalog::FindItem(const FString& ItemDefId) const
 {
-    return Items.FindByPredicate([&](const FU08ItemDefinition& D) { return D.ItemDefId == ItemDefId; });
+    if (const FU08ItemDefinition* Found = Items.FindByPredicate([&](const FU08ItemDefinition& D) { return D.ItemDefId == ItemDefId; }))
+    {
+        return Found;
+    }
+    return AnimeMMORPG::U09::FindU09ItemDefinition(ItemDefId);
 }
 
 const FU08QuestDefinition* FU08PvECatalog::FindQuest(const FString& QuestDefId) const
@@ -271,6 +276,34 @@ FString FormatUserErrorMessage(
         Base = TEXT("[THIEU DIEU KIEN] Nhân vật đang hoạt động ở một phiên khác.");
     else if (ErrorCode == TEXT("ERR_RESPAWN_COOLDOWN"))
         Base = TEXT("[THIEU DIEU KIEN] Đang chờ hết 5 giây trước khi có thể hồi sinh tại Checkpoint.");
+    else if (ErrorCode == TEXT("ERR_ALREADY_IN_PARTY"))
+        Base = TEXT("[TO DOI] Nhân vật hiện đã thuộc một tổ đội khác.");
+    else if (ErrorCode == TEXT("ERR_NOT_IN_PARTY"))
+        Base = TEXT("[TO DOI] Bạn hiện không thuộc tổ đội nào.");
+    else if (ErrorCode == TEXT("ERR_NOT_PARTY_LEADER"))
+        Base = TEXT("[TO DOI] Chỉ trưởng nhóm mới có quyền thực hiện thao tác này.");
+    else if (ErrorCode == TEXT("ERR_PARTY_FULL"))
+        Base = TEXT("[TO DOI] Tổ đội đã đủ tối đa 4 thành viên.");
+    else if (ErrorCode == TEXT("ERR_PARTY_INVITE_NOT_FOUND"))
+        Base = TEXT("[TO DOI] Lời mời tổ đội không tồn tại hoặc đã hết hạn.");
+    else if (ErrorCode == TEXT("ERR_SOLO_REQUIRES_NO_PARTY"))
+        Base = TEXT("[TO DOI] Bản cốt truyện một người yêu cầu rời tổ đội trước khi vào.");
+    else if (ErrorCode == TEXT("ERR_RATE_LIMITED"))
+        Base = TEXT("[TO DOI] Gửi lời mời quá nhanh — vui lòng chờ giây lát.");
+    else if (ErrorCode == TEXT("ERR_IN_PVP_QUEUE"))
+        Base = TEXT("[HANG CHO PVP] Không thể thực hiện khi đang ở trong hàng chờ PvP 1v1.");
+    else if (ErrorCode == TEXT("ERR_INSTANCE_ALREADY_ACTIVE"))
+        Base = TEXT("[PHIEN INSTANCE] Nhân vật đang có một phiên Dungeon hoặc PvP chưa kết thúc.");
+    else if (ErrorCode == TEXT("ERR_INSTANCE_MISMATCH"))
+        Base = TEXT("[PHIEN INSTANCE] Join Ticket không khớp phiên Dungeon/PvP đang hoạt động.");
+    else if (ErrorCode == TEXT("ERR_NO_GAME_SERVER_AVAILABLE"))
+        Base = TEXT("[PHIEN INSTANCE] Hiện chưa có máy chủ Dungeon/PvP sẵn sàng.");
+    else if (ErrorCode == TEXT("ERR_REVIVE_BOSS_LOCKED"))
+        Base = TEXT("[KHONG THE CUU] Không thể cứu đồng đội khi đang giao tranh Boss.");
+    else if (ErrorCode == TEXT("ERR_REVIVE_INTERRUPTED"))
+        Base = TEXT("[KHONG THE CUU] Quá trình cứu đồng đội bị ngắt do sát thương hoặc di chuyển.");
+    else if (ErrorCode == TEXT("ERR_FORBIDDEN_IN_PVP"))
+        Base = TEXT("[CAM TRONG PVP] Không thể dùng trang bị ngoài trận, nâng bậc hay vật phẩm trong đấu trường PvP.");
     else if (!RawDetail.IsEmpty())
         Base = FString::Printf(TEXT("[LOI] %s"), *Sanitize(RawDetail));
     else

@@ -168,6 +168,8 @@ public:
     void SetSkillRanksAuthority(const TMap<uint32, int32>& InRanks);
     int32 GetEffectiveSkillRank(uint32 SkillCode) const;
     bool ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<AnimeMMORPG::U06::FSkillId>& NewSlots, double Now, FString& OutReason);
+    bool ApplyTemporaryPvPPrepBuild(AnimeMMORPG::U06::EProfession SameProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, double Now, FString& OutReason);
+    bool ScrubAllEffectsAndResetForPvP(double Now);
     bool HydrateLoadoutFromPersistence(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, uint64 PersistedRevision, double Now, FString& OutReason);
     void RequestBuildSwitch(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes);
     FU06BuildSwitchCommittedDelegate OnBuildSwitchCommitted;

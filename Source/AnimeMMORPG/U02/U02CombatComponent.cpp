@@ -192,6 +192,49 @@ bool UU02CombatComponent::ApplyBuildSwitchClean(AnimeMMORPG::U06::EProfession Ne
     Publish(Now,true);
     return true;
 }
+bool UU02CombatComponent::ApplyTemporaryPvPPrepBuild(AnimeMMORPG::U06::EProfession SameProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, double Now, FString& OutReason)
+{
+    if (!Model || !Character() || !Character()->HasAuthority())
+    {
+        OutReason = TEXT("Chỉ máy chủ mới có quyền đổi build chuẩn bị PvP.");
+        return false;
+    }
+    if (SameProf != Model->Loadout().Profession)
+    {
+        OutReason = TEXT("Không thể đổi sang nghề khác trong pha chuẩn bị đấu trường PvP.");
+        return false;
+    }
+    TArray<AnimeMMORPG::U06::FSkillId> NewSlots;
+    NewSlots.Reserve(SlotCodes.Num());
+    for (uint32 Code : SlotCodes)
+    {
+        if (const auto* Def = Model->Registry().FindByCode(Code)) NewSlots.Add(Def->Id);
+        else NewSlots.Add(AnimeMMORPG::U06::FSkillId{});
+    }
+    // Temporary Arena-only switch: do NOT broadcast OnBuildSwitchCommitted so SQLite PvE build stays untouched (U09-Q4).
+    return ApplyBuildSwitchClean(SameProf, NewSpec, NewSlots, Now, OutReason);
+}
+bool UU02CombatComponent::ScrubAllEffectsAndResetForPvP(double Now)
+{
+    if (!Model || !Character() || !Character()->HasAuthority()) return false;
+    if (auto* W = GetWorld()->GetSubsystem<UU02CollisionWorld>())
+    {
+        W->DrainAt(Now);
+        W->RevokeAllForBuildSwitch(Model->GetLife().Pawn, Now);
+    }
+    Model->Effects().ClearAll();
+    QueuedIntents.Empty();
+    QueuedAim.Empty();
+    if (Character()->Vital)
+    {
+        Character()->Vital->ClearShieldsForBuildSwitch(Now);
+    }
+    const bool bReset = ResetEncounterCombat(Now);
+    Character()->GetU01Movement()->ResetEncounterMotor();
+    ClearCombatTimerForStaging();
+    Publish(Now, true);
+    return bReset;
+}
 bool UU02CombatComponent::HydrateLoadoutFromPersistence(AnimeMMORPG::U06::EProfession NewProf, AnimeMMORPG::U06::ESpecTag NewSpec, const TArray<uint32>& SlotCodes, uint64 PersistedRevision, double Now, FString& OutReason)
 {
     if (!Model || !Character() || !Character()->HasAuthority())

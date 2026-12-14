@@ -31,6 +31,7 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     "ERR_TICKET_EXPIRED": ErrorSpec(401, False, "Join Ticket đã hết hạn."),
     # 403 Forbidden
     "ERR_FORBIDDEN": ErrorSpec(403, False, "Không đủ quyền truy cập endpoint này."),
+    "ERR_NOT_PARTY_LEADER": ErrorSpec(403, False, "Chỉ trưởng nhóm mới có quyền thực hiện thao tác này."),
     "ERR_ACCOUNT_SUSPENDED": ErrorSpec(403, False, "Tài khoản đang bị tạm khóa."),
     "ERR_INVITE_INVALID": ErrorSpec(403, False, "Mã mời thử kín không hợp lệ hoặc đã bị thu hồi."),
     "ERR_INVITE_EXHAUSTED": ErrorSpec(403, False, "Mã mời thử kín đã hết lượt sử dụng."),
@@ -40,6 +41,8 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     "ERR_CHAR_NOT_FOUND": ErrorSpec(404, False, "Không tìm thấy nhân vật."),
     "ERR_ITEM_NOT_FOUND": ErrorSpec(404, False, "Không tìm thấy vật phẩm sở hữu."),
     "ERR_INVITE_NOT_FOUND": ErrorSpec(404, False, "Không tìm thấy mã mời."),
+    "ERR_NOT_IN_PARTY": ErrorSpec(404, False, "Bạn hiện không thuộc tổ đội nào."),
+    "ERR_PARTY_INVITE_NOT_FOUND": ErrorSpec(404, False, "Lời mời tổ đội không tồn tại hoặc đã hết hạn."),
     # 409 Conflict
     "ERR_USERNAME_TAKEN": ErrorSpec(409, False, "Tên đăng nhập đã được sử dụng."),
     "ERR_CHAR_NAME_TAKEN": ErrorSpec(409, False, "Tên nhân vật đã tồn tại."),
@@ -49,6 +52,12 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     "ERR_LEASE_FENCED": ErrorSpec(409, False, "Phiên máy chủ đã lỗi thời (lease_epoch cũ)."),
     "ERR_LEASE_EXPIRED": ErrorSpec(409, False, "Lease phiên máy chủ đã hết hạn."),
     "ERR_IDEMPOTENCY_CONFLICT": ErrorSpec(409, False, "Mã chống lặp đã dùng cho nội dung giao dịch khác."),
+    "ERR_ALREADY_IN_PARTY": ErrorSpec(409, False, "Nhân vật hiện đã thuộc một tổ đội khác."),
+    "ERR_PARTY_FULL": ErrorSpec(409, False, "Tổ đội đã đủ tối đa 4 thành viên."),
+    "ERR_SOLO_REQUIRES_NO_PARTY": ErrorSpec(409, False, "Bản cốt truyện một người yêu cầu rời tổ đội trước khi vào."),
+    "ERR_IN_PVP_QUEUE": ErrorSpec(409, False, "Không thể thực hiện khi đang ở trong hàng chờ PvP 1v1."),
+    "ERR_INSTANCE_ALREADY_ACTIVE": ErrorSpec(409, False, "Nhân vật đang có một phiên Dungeon hoặc PvP chưa kết thúc."),
+    "ERR_INSTANCE_MISMATCH": ErrorSpec(409, False, "Join Ticket không khớp phiên Dungeon/PvP đang hoạt động."),
     # 413 Payload Too Large
     "ERR_PAYLOAD_TOO_LARGE": ErrorSpec(413, False, "Kích thước yêu cầu vượt giới hạn 64 KiB."),
     # 422 Unprocessable Entity
@@ -58,9 +67,15 @@ ERROR_SPECS: dict[str, ErrorSpec] = {
     "ERR_SKILL_MAX_RANK": ErrorSpec(422, False, "Kỹ năng đã đạt bậc tối đa."),
     "ERR_WRONG_PROFESSION": ErrorSpec(422, False, "Trang bị không tương thích với nghề hiện tại."),
     "ERR_QUEST_PREREQ": ErrorSpec(422, False, "Chưa hoàn thành nhiệm vụ tiên quyết."),
+    "ERR_REVIVE_BOSS_LOCKED": ErrorSpec(422, False, "Không thể cứu đồng đội khi đang giao tranh Boss."),
+    "ERR_REVIVE_INTERRUPTED": ErrorSpec(422, False, "Quá trình cứu đồng đội bị ngắt do sát thương hoặc di chuyển."),
+    "ERR_FORBIDDEN_IN_PVP": ErrorSpec(422, False, "Không thể dùng trang bị ngoài trận, nâng bậc hay vật phẩm trong đấu trường PvP."),
+    # 429 Too Many Requests
+    "ERR_RATE_LIMITED": ErrorSpec(429, True, "Gửi lời mời quá nhanh — vui lòng chờ giây lát."),
     # 500 / 503
     "ERR_SCHEMA_MISMATCH": ErrorSpec(500, False, "Phiên bản cơ sở dữ liệu không tương thích với mã nguồn."),
     "ERR_INTERNAL": ErrorSpec(500, True, "Lỗi hệ thống nội bộ."),
+    "ERR_NO_GAME_SERVER_AVAILABLE": ErrorSpec(503, True, "Hiện chưa có máy chủ Dungeon/PvP sẵn sàng."),
 }
 
 

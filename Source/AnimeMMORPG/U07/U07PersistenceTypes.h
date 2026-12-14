@@ -217,6 +217,9 @@ struct ANIMEMMORPG_API FU07JoinTicketPayload
     UPROPERTY(BlueprintReadOnly, Category="U07") FString ServerId;
     UPROPERTY(BlueprintReadOnly, Category="U07") int64 IssuedAtEpoch = 0;
     UPROPERTY(BlueprintReadOnly, Category="U07") int64 ExpiresAtEpoch = 0;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString InstanceId;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString PartyId;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString InstanceMode;
 };
 
 USTRUCT(BlueprintType)
@@ -230,6 +233,9 @@ struct ANIMEMMORPG_API FU07JoinTicketResponse
     UPROPERTY(BlueprintReadOnly, Category="U07") FString ExpiresAtUtc;
     UPROPERTY(BlueprintReadOnly, Category="U07") FString ServerAddress;
     UPROPERTY(BlueprintReadOnly, Category="U07") FString TargetServerId;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString InstanceId;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString PartyId;
+    UPROPERTY(BlueprintReadOnly, Category="U09") FString InstanceMode;
 };
 
 USTRUCT(BlueprintType)

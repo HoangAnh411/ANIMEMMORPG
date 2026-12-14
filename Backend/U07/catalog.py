@@ -1,4 +1,4 @@
-"""Read-only static design catalog validator synced with Docs/U08/catalog_manifest_v2.json (100% v1 compatible)."""
+"""Read-only static design catalog validator synced with Docs/U09/catalog_manifest_v3.json (100% v1/v2 compatible)."""
 
 from __future__ import annotations
 
@@ -20,8 +20,9 @@ class StaticCatalog:
     def __init__(self, manifest_path: Optional[pathlib.Path] = None) -> None:
         if manifest_path is None:
             base_dir = pathlib.Path(__file__).resolve().parent
+            v3_path = base_dir / "catalog_manifest_v3.json"
             v2_path = base_dir / "catalog_manifest_v2.json"
-            manifest_path = v2_path if v2_path.is_file() else (base_dir / "catalog_manifest_v1.json")
+            manifest_path = v3_path if v3_path.is_file() else (v2_path if v2_path.is_file() else (base_dir / "catalog_manifest_v1.json"))
         self.manifest_path = pathlib.Path(manifest_path)
         self.raw: dict[str, Any] = json.loads(self.manifest_path.read_text(encoding="utf-8"))
         self.manifest_version: int = int(self.raw["manifest_version"])
@@ -49,6 +50,10 @@ class StaticCatalog:
         self.item_definitions: dict[str, dict[str, Any]] = dict(self.raw["item_definitions"])
         self.quest_definitions: dict[str, dict[str, Any]] = dict(self.raw.get("quest_definitions", {}))
         self.monster_archetypes: dict[str, dict[str, Any]] = dict(self.raw.get("monster_archetypes", {}))
+        self.dungeon_modes: dict[str, dict[str, Any]] = dict(self.raw.get("dungeon_modes", {}))
+        self.pvp_1v1_rewards: dict[str, int] = {
+            str(k): int(v) for k, v in dict(self.raw.get("pvp_1v1_rewards", {})).items()
+        }
 
     def validate_username(self, username: Any) -> tuple[str, str]:
         if not isinstance(username, str):

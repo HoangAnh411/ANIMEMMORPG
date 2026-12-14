@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable, Optional
 
 from .catalog import StaticCatalog
+from .coordination import U09CoordinationService
 from .errors import ApiError
 from .repository import U07Repository
 from .security import constant_time_equals, redact_text
@@ -26,6 +27,10 @@ LOCALHOST_ADDRS = frozenset({"127.0.0.1", "::1"})
 
 RE_CHAR_ID = re.compile(r"^/api/v1/characters/([A-Za-z0-9-]+)$")
 RE_CHAR_TICKET = re.compile(r"^/api/v1/characters/([A-Za-z0-9-]+)/join-ticket$")
+RE_CHAR_ASSIGNMENT = re.compile(r"^/api/v1/characters/([A-Za-z0-9-]+)/active-assignment$")
+RE_INTERNAL_INSTANCE_GET = re.compile(r"^/internal/v1/instances/([A-Za-z0-9_-]+)$")
+RE_INTERNAL_INSTANCE_STATE = re.compile(r"^/internal/v1/instances/([A-Za-z0-9_-]+)/state$")
+RE_INTERNAL_INSTANCE_MEMBER = re.compile(r"^/internal/v1/instances/([A-Za-z0-9_-]+)/member-event$")
 RE_ADMIN_INVITE_REVOKE = re.compile(r"^/admin/v1/invites/([A-Za-z0-9-]+)/revoke$")
 RE_ADMIN_CHAR_HISTORY = re.compile(r"^/admin/v1/audit/characters/([A-Za-z0-9-]+)/history$")
 RE_ADMIN_FORCE_RELEASE = re.compile(r"^/admin/v1/sessions/([A-Za-z0-9-]+)/force-release$")
@@ -86,6 +91,10 @@ class U07HTTPServer(ThreadingHTTPServer):
             ticket_ttl_seconds=config.ticket_ttl_seconds,
             default_lease_ttl_seconds=config.default_lease_ttl_seconds,
             secret_values_for_redaction=list(config.all_secrets()),
+        )
+        self.coordination = U09CoordinationService(
+            clock=clock,
+            default_server_address=config.default_server_address,
         )
         self.logger = logging.getLogger(f"u07.server.{id(self)}")
         self.logger.setLevel(logging.INFO)
@@ -329,6 +338,15 @@ class U07RequestHandler(BaseHTTPRequestHandler):
             audit_ctx["character_id"] = cid
             return 200, repo.soft_delete_character(account_id=session["account_id"], character_id=cid)
 
+        m_assign = RE_CHAR_ASSIGNMENT.match(path)
+        if m_assign and method == "GET":
+            session, _ = self._require_bearer_session()
+            cid = m_assign.group(1)
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, {"assignment": self.server.coordination.get_active_assignment(cid)}
+
         m_ticket = RE_CHAR_TICKET.match(path)
         if m_ticket and method == "POST":
             session, _ = self._require_bearer_session()
@@ -336,14 +354,134 @@ class U07RequestHandler(BaseHTTPRequestHandler):
             audit_ctx["account_id"] = session["account_id"]
             audit_ctx["character_id"] = cid
             body = self._read_json_body()
-            res = repo.issue_join_ticket(
-                account_id=session["account_id"],
-                session_id=session["session_id"],
-                character_id=cid,
-                target_server_id=str(body.get("target_server_id") or "srv_local_01"),
-            )
+            requested_inst = body.get("requested_instance_id")
+            assignment = self.server.coordination.get_active_assignment(cid)
+            if requested_inst:
+                if not assignment or assignment["instance_id"] != str(requested_inst):
+                    raise ApiError("ERR_INSTANCE_MISMATCH")
+            if assignment:
+                res = repo.issue_join_ticket(
+                    account_id=session["account_id"],
+                    session_id=session["session_id"],
+                    character_id=cid,
+                    target_server_id=str(assignment["server_id"]),
+                    instance_id=str(assignment["instance_id"]),
+                    party_id=str(assignment["party_id"] or ""),
+                    instance_mode=str(assignment["mode"]),
+                    server_address_override=str(assignment["server_address"]),
+                )
+            else:
+                res = repo.issue_join_ticket(
+                    account_id=session["account_id"],
+                    session_id=session["session_id"],
+                    character_id=cid,
+                    target_server_id=str(body.get("target_server_id") or "srv_local_01"),
+                )
             transient_secrets.append(res["ticket"])
             return 200, res
+
+        # ---------------- U09 Party / Dungeon / PvP Queue (/api/v1/*) ----------------
+        if path == "/api/v1/party/create" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            cinfo = repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 201, self.server.coordination.create_party(cinfo)
+
+        if path == "/api/v1/party/invite" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            sender = repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            target = repo.find_character_by_name(body.get("target_character_name"))
+            return 200, self.server.coordination.invite_to_party(sender, target)
+
+        if path == "/api/v1/party/respond" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            invite_id = str(body.get("invite_id") or "")
+            accept = bool(body.get("accept", False))
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            cinfo = repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.respond_invite(cinfo, invite_id, accept)
+
+        if path == "/api/v1/party/leave" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.leave_party(cid)
+
+        if path == "/api/v1/party/kick" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            target_cid = str(body.get("target_character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.kick_member(cid, target_cid)
+
+        if path == "/api/v1/party/disband" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.disband_party(cid)
+
+        if path == "/api/v1/party/me" and method == "GET":
+            session, _ = self._require_bearer_session()
+            cid = str(query.get("character_id", [""])[0])
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.get_party_snapshot(cid)
+
+        if path == "/api/v1/instances/dungeon/start" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            mode = body.get("mode", "group4")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            cinfo = repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 201, self.server.coordination.start_dungeon(cinfo, mode)
+
+        if path == "/api/v1/pvp/queue/join" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            cinfo = repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.join_pvp_queue(cinfo)
+
+        if path == "/api/v1/pvp/queue/leave" and method == "POST":
+            session, _ = self._require_bearer_session()
+            body = self._read_json_body()
+            cid = str(body.get("character_id") or "")
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.leave_pvp_queue(cid)
+
+        if path == "/api/v1/pvp/queue/status" and method == "GET":
+            session, _ = self._require_bearer_session()
+            cid = str(query.get("character_id", [""])[0])
+            audit_ctx["account_id"] = session["account_id"]
+            audit_ctx["character_id"] = cid
+            repo.get_character_summary(cid, expected_account_id=session["account_id"])
+            return 200, self.server.coordination.get_pvp_queue_status(cid)
 
         # ---------------- Internal Game Server API (/internal/v1/*) ----------------
         if path.startswith("/internal/v1/"):
@@ -398,6 +536,41 @@ class U07RequestHandler(BaseHTTPRequestHandler):
                     tx_type=body.get("tx_type"),
                     reason=body.get("reason"),
                     operations=body.get("operations"),
+                )
+
+            if path in ("/internal/v1/servers/register", "/internal/v1/servers/heartbeat") and method == "POST":
+                body = self._read_json_body()
+                return 200, self.server.coordination.register_or_heartbeat_server(
+                    server_id=srv_id,
+                    address=str(body.get("server_address") or self.server.config.default_server_address),
+                    role=str(body.get("role") or "hub"),
+                    capacity=body.get("capacity", 16),
+                    active_instance_ids=body.get("active_instance_ids"),
+                )
+
+            m_inst_get = RE_INTERNAL_INSTANCE_GET.match(path)
+            if m_inst_get and method == "GET":
+                return 200, self.server.coordination.get_instance(m_inst_get.group(1))
+
+            m_inst_state = RE_INTERNAL_INSTANCE_STATE.match(path)
+            if m_inst_state and method == "POST":
+                body = self._read_json_body()
+                return 200, self.server.coordination.update_instance_state(
+                    instance_id=m_inst_state.group(1),
+                    state=str(body.get("state") or ""),
+                    summary=body.get("summary"),
+                    boss_combat=body.get("boss_combat"),
+                )
+
+            m_inst_member = RE_INTERNAL_INSTANCE_MEMBER.match(path)
+            if m_inst_member and method == "POST":
+                body = self._read_json_body()
+                audit_ctx["character_id"] = body.get("character_id")
+                return 200, self.server.coordination.record_member_event(
+                    instance_id=m_inst_member.group(1),
+                    character_id=str(body.get("character_id") or ""),
+                    event=str(body.get("event") or ""),
+                    grace_seconds=float(body.get("grace_seconds", 45.0)),
                 )
 
             raise ApiError("ERR_NOT_FOUND")
@@ -456,6 +629,9 @@ class U07RequestHandler(BaseHTTPRequestHandler):
                 body = self._read_json_body()
                 out_dir = pathlib.Path(body["out_dir"]) if body.get("out_dir") else self.server.config.backup_dir
                 return 200, repo.trigger_hot_backup(out_dir)
+
+            if path == "/admin/v1/instances" and method == "GET":
+                return 200, self.server.coordination.admin_summary()
 
             raise ApiError("ERR_NOT_FOUND")
 

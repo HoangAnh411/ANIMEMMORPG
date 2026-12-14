@@ -46,7 +46,7 @@ class TestU08BackendPvE(U07BackendTestBase):
         st, health = self.req("GET", "/api/v1/health")
         self.assertEqual(st, 200)
         self.assertEqual(health["data"]["schema_version"], 1)
-        self.assertEqual(health["data"]["manifest_version"], 2)
+        self.assertGreaterEqual(health["data"]["manifest_version"], 2)
 
         backend_dir = pathlib.Path(__file__).resolve().parent.parent
         v1 = StaticCatalog(backend_dir / "catalog_manifest_v1.json")

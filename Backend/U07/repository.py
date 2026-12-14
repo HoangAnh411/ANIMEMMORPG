@@ -518,6 +518,45 @@ class U07Repository:
             ).fetchall()
             return [self._build_character_snapshot(conn, r, now_utc) for r in rows]
 
+    def get_character_summary(self, character_id: str, *, expected_account_id: Optional[str] = None) -> dict[str, Any]:
+        if not isinstance(character_id, str) or not character_id.strip():
+            raise ApiError("ERR_CHAR_NOT_FOUND")
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT character_id, account_id, name, profession, level, deleted_at_utc FROM characters WHERE character_id = ?",
+                (character_id.strip(),),
+            ).fetchone()
+        if not row or row["deleted_at_utc"] is not None:
+            raise ApiError("ERR_CHAR_NOT_FOUND")
+        if expected_account_id is not None and row["account_id"] != expected_account_id:
+            raise ApiError("ERR_FORBIDDEN")
+        return {
+            "character_id": row["character_id"],
+            "account_id": row["account_id"],
+            "name": row["name"],
+            "profession": int(row["profession"]),
+            "level": int(row["level"]),
+        }
+
+    def find_character_by_name(self, name: Any) -> dict[str, Any]:
+        if not isinstance(name, str) or not name.strip():
+            raise ApiError("ERR_CHAR_NOT_FOUND")
+        norm = name.strip().casefold()
+        with self._read_conn() as conn:
+            row = conn.execute(
+                "SELECT character_id, account_id, name, profession, level FROM characters WHERE name_normalized = ? AND deleted_at_utc IS NULL",
+                (norm,),
+            ).fetchone()
+        if not row:
+            raise ApiError("ERR_CHAR_NOT_FOUND")
+        return {
+            "character_id": row["character_id"],
+            "account_id": row["account_id"],
+            "name": row["name"],
+            "profession": int(row["profession"]),
+            "level": int(row["level"]),
+        }
+
     def create_character(
         self,
         *,
@@ -659,6 +698,10 @@ class U07Repository:
         session_id: str,
         character_id: str,
         target_server_id: str = "srv_local_01",
+        instance_id: Optional[str] = None,
+        party_id: Optional[str] = None,
+        instance_mode: Optional[str] = None,
+        server_address_override: Optional[str] = None,
     ) -> dict[str, Any]:
         if not isinstance(target_server_id, str) or not target_server_id.strip():
             raise ApiError("ERR_VALIDATION", "target_server_id không hợp lệ.")
@@ -693,7 +736,7 @@ class U07Repository:
                 (jti, account_id, session_id, character_id, srv_id, now_utc, exp_utc),
             )
 
-        payload = {
+        payload: dict[str, Any] = {
             "v": 1,
             "jti": jti,
             "acc": account_id,
@@ -703,13 +746,22 @@ class U07Repository:
             "iat": int(now_ep),
             "exp": int(exp_ep),
         }
+        if instance_id:
+            payload["inst"] = str(instance_id)
+        if party_id:
+            payload["pty"] = str(party_id)
+        if instance_mode:
+            payload["mode"] = str(instance_mode)
         ticket = sign_join_ticket(payload, self.ticket_hmac_secret)
         return {
             "ticket": ticket,
             "jti": jti,
             "expires_at_utc": exp_utc,
-            "server_address": self.default_server_address,
+            "server_address": server_address_override or self.default_server_address,
             "target_server_id": srv_id,
+            "instance_id": str(instance_id or ""),
+            "party_id": str(party_id or ""),
+            "mode": str(instance_mode or ""),
         }
 
     def claim_character(

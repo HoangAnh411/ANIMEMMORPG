@@ -91,6 +91,13 @@ bool IsInSafeZoneAndOOC(const AU01Character* Pawn, double Now, FString& OutError
     return true;
 }
 
+bool IsBlockedByPvPOrActiveMatch(const AU01Character* Pawn)
+{
+    if (!Pawn || !Pawn->Combat) return false;
+    const auto& Load = Pawn->Combat->GetU06Loadout();
+    return Load.RuleSet == static_cast<uint8>(ERuleSet::PvP) || Load.bInActiveMatch;
+}
+
 FString ResolveCharacterId(const AU01Character* Pawn)
 {
     if (!Pawn) return FString();
@@ -846,6 +853,11 @@ bool UU08PvEWorldSubsystem::TryOpenStorage(AU01Character* Pawn, AU08StorageActor
 bool UU08PvEWorldSubsystem::HandleUpgradeSkill(AU01Character* Pawn, int32 SkillCode)
 {
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead) return false;
+    if (IsBlockedByPvPOrActiveMatch(Pawn))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_FORBIDDEN_IN_PVP"), FString(), EErrorSeverity::Error);
+        return false;
+    }
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;
@@ -898,6 +910,11 @@ bool UU08PvEWorldSubsystem::HandleUpgradeSkill(AU01Character* Pawn, int32 SkillC
 bool UU08PvEWorldSubsystem::HandleRespecSkills(AU01Character* Pawn)
 {
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead) return false;
+    if (IsBlockedByPvPOrActiveMatch(Pawn))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_FORBIDDEN_IN_PVP"), FString(), EErrorSeverity::Error);
+        return false;
+    }
     RegisterPlayerPawn(Pawn);
 
     const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0.;
@@ -957,6 +974,11 @@ bool UU08PvEWorldSubsystem::HandleRespecSkills(AU01Character* Pawn)
 bool UU08PvEWorldSubsystem::HandleEquipItem(AU01Character* Pawn, const FString& ItemInstanceId, int32 TargetSlotIndex)
 {
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
+    if (IsBlockedByPvPOrActiveMatch(Pawn))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_FORBIDDEN_IN_PVP"), FString(), EErrorSeverity::Error);
+        return false;
+    }
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;
@@ -1008,6 +1030,11 @@ bool UU08PvEWorldSubsystem::HandleEquipItem(AU01Character* Pawn, const FString& 
 bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& ItemInstanceId, const FString& TargetContainer, int32 TargetSlotIndex)
 {
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
+    if (IsBlockedByPvPOrActiveMatch(Pawn))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_FORBIDDEN_IN_PVP"), FString(), EErrorSeverity::Error);
+        return false;
+    }
     if (TargetContainer != TEXT("bag") && TargetContainer != TEXT("bank") && TargetContainer != TEXT("equipped"))
     {
         Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_VALIDATION"), TEXT("Kho dich khong hop le."), EErrorSeverity::Error);
@@ -1086,6 +1113,11 @@ bool UU08PvEWorldSubsystem::HandleMoveItem(AU01Character* Pawn, const FString& I
 bool UU08PvEWorldSubsystem::HandleClaimOverflowItem(AU01Character* Pawn, const FString& ItemInstanceId)
 {
     if (!Pawn || !Pawn->HasAuthority() || !Pawn->Progress || !Pawn->Vital || Pawn->Vital->GetSnapshot().bDead || ItemInstanceId.IsEmpty()) return false;
+    if (IsBlockedByPvPOrActiveMatch(Pawn))
+    {
+        Pawn->Progress->PushErrorBannerAuthority(TEXT("ERR_FORBIDDEN_IN_PVP"), FString(), EErrorSeverity::Error);
+        return false;
+    }
     RegisterPlayerPawn(Pawn);
 
     TArray<FU07TransactionOp> Ops;
