@@ -2,6 +2,7 @@
 #include "U02CollisionWorld.h"
 #include "U02CombatComponent.h"
 #include "U01/U01Character.h"
+#include "U09/U09DungeonActors.h"
 #include "Engine/World.h"
 
 UU02HurtboxComponent::UU02HurtboxComponent()
@@ -32,5 +33,7 @@ AnimeMMORPG::U02::FLifeId UU02HurtboxComponent::GetSubject() const
 {
     if(const auto* C=Cast<AU01Character>(GetOwner()))
         return {C->NetworkPawnId,C->Combat->GetCombatSnapshot().LifeGeneration};
+    if(const auto* Core=Cast<AU09DungeonCoreActor>(GetOwner()))
+        return {Core->NetworkPawnId,Core->LifeGeneration};
     return FixtureSubject;
 }

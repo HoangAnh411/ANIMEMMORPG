@@ -157,6 +157,7 @@ public:
     const U06::FLoadoutState& Loadout() const { return LoadoutState; }
     U06::FAmmoState& Ammo() { return AmmoState; }
     const U06::FAmmoState& Ammo() const { return AmmoState; }
+    U06::FCooldownBook& SkillCooldowns() { return CooldownBook; }
     const U06::FCooldownBook& SkillCooldowns() const { return CooldownBook; }
     U06::FEffectContainer& Effects() { return EffectContainer; }
     const U06::FEffectContainer& Effects() const { return EffectContainer; }

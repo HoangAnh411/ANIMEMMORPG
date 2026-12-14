@@ -6,6 +6,7 @@
 #include "U07/U07BackendSubsystem.h"
 #include "U08/U08PlayerProgressComponent.h"
 #include "U08/U08PvEHUD.h"
+#include "U09/U09DungeonWidgets.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -397,4 +398,5 @@ void AU03EncounterHUD::DrawHUD()
     }
     AnimeMMORPG::U06::DrawU06CombatHUD(this,Canvas,PC);
     AnimeMMORPG::U08::DrawU08PvEHUD(this,Canvas,PC);
+    AnimeMMORPG::U09::DrawU09DungeonHUD(this,Canvas,PC);
 }

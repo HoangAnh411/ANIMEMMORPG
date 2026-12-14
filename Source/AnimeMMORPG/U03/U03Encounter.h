@@ -82,7 +82,7 @@ public:
     virtual FString InitNewPlayer(APlayerController* NewPlayerController,const FUniqueNetIdRepl& UniqueId,const FString& Options,const FString& Portal=TEXT("")) override;
     virtual void PostLogin(APlayerController* NewPlayer) override;
     virtual void Logout(AController* Exiting) override;
-    void CompleteU07PlayerHydration(APlayerController* PC,const FU07CharacterSnapshot& Snapshot);
+    virtual void CompleteU07PlayerHydration(APlayerController* PC,const FU07CharacterSnapshot& Snapshot);
     void KickU07Player(APlayerController* PC,const FString& Reason);
 private:
     bool IsRegression() const;

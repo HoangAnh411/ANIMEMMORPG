@@ -1,6 +1,7 @@
 #include "U02VitalComponent.h"
 #include "U03/U03Encounter.h"
 #include "U06/U06SparringArena.h"
+#include "U09/U09DungeonActors.h"
 #include "U02LabDummy.h"
 #include "U02CombatComponent.h"
 #include "U02CollisionWorld.h"
@@ -20,7 +21,9 @@ void UU02VitalComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& O
 FLifeId UU02VitalComponent::GetLife() const
 {
     if(const auto* C=Cast<AU01Character>(GetOwner()))return {C->NetworkPawnId,C->Combat->GetCombatSnapshot().LifeGeneration};
-    if(const auto* D=Cast<AU02LabDummy>(GetOwner()))return {D->NetworkPawnId,D->LifeGeneration};return {};
+    if(const auto* D=Cast<AU02LabDummy>(GetOwner()))return {D->NetworkPawnId,D->LifeGeneration};
+    if(const auto* Core=Cast<AU09DungeonCoreActor>(GetOwner()))return {Core->NetworkPawnId,Core->LifeGeneration};
+    return {};
 }
 bool UU02VitalComponent::IsAlive(FLifeId Life) const
 {return GetOwner()->HasAuthority()&&!GetOwner()->IsActorBeingDestroyed()&&GetLife()==Life&&State.Generation==Life.Generation&&!State.bDead&&State.HP>0;}
@@ -112,6 +115,23 @@ void UU02VitalComponent::Publish(double Now)
 }
 void UU02VitalComponent::Refresh(double Now)
 {if(GetOwner()->HasAuthority()){State.Expire(Now);if(Snapshot.Shield!=State.ShieldAt(Now))Publish(Now);}}
+bool UU02VitalComponent::ReviveAtFractionAuthority(uint64 NewGeneration,double HealthFraction,double Now)
+{
+    if(!GetOwner()||!GetOwner()->HasAuthority()||State.MaxHP<=0)return false;
+    if(NewGeneration>State.Generation)
+    {
+        if(!State.Reset(NewGeneration,State.MaxHP))return false;
+    }
+    else if(NewGeneration<State.Generation||State.bDead)
+    {
+        return false;
+    }
+    const double ClampedFrac=FMath::Clamp(HealthFraction,0.01,1.0);
+    State.HP=FMath::Clamp(FMath::RoundToInt(double(State.MaxHP)*ClampedFrac),1,State.MaxHP);
+    Publish(Now);
+    if(auto* C=Cast<AU01Character>(GetOwner()))C->GetU01Movement()->SetMotorLock(EU01MotorLock::Defeated,false);
+    return true;
+}
 bool UU02VitalComponent::ResetLabCombat(uint64 Generation)
 {
     if(!GetOwner()->HasAuthority()||!State.Reset(Generation,State.MaxHP))return false;

@@ -39,6 +39,7 @@ public:
     int32 ApplyHeal(int32 Amount,double Now);
     bool AddSkillShield(uint64 Source,int32 Capacity,double Deadline,double Now);
     void ClearShieldsForBuildSwitch(double Now);
+    bool ReviveAtFractionAuthority(uint64 NewGeneration, double HealthFraction, double Now);
     bool ResetLabCombat(uint64 Generation);
     bool AddFixtureShield(uint64 Source,int32 Capacity,double Deadline,double Now);
     void Refresh(double GameplayNow);

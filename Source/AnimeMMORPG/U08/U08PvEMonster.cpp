@@ -259,9 +259,12 @@ void AU08PvEMonster::BeginPlay()
     if (HasAuthority())
     {
         ApplyArchetypeServerConfig();
-        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+        if (!bManagedByU09Dungeon)
         {
-            PvE->RegisterMonster(this);
+            if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+            {
+                PvE->RegisterMonster(this);
+            }
         }
     }
     UpdateVisualsAndTelegraph();
@@ -269,7 +272,7 @@ void AU08PvEMonster::BeginPlay()
 
 void AU08PvEMonster::EndPlay(const EEndPlayReason::Type Reason)
 {
-    if (HasAuthority() && GetWorld())
+    if (HasAuthority() && GetWorld() && !bManagedByU09Dungeon)
     {
         if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
         {
@@ -288,9 +291,12 @@ void AU08PvEMonster::InitializeArchetypeAuthority(const FString& InArchetypeId, 
     HomeYaw = GetActorRotation().Yaw;
     bArchetypeConfigured = false;
     ApplyArchetypeServerConfig();
-    if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+    if (!bManagedByU09Dungeon)
     {
-        PvE->RegisterMonster(this);
+        if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
+        {
+            PvE->RegisterMonster(this);
+        }
     }
     ForceNetUpdate();
 }
@@ -309,7 +315,8 @@ void AU08PvEMonster::ApplyArchetypeServerConfig()
 
     if (Vital)
     {
-        Vital->ConfigureAuthorityStats(Def->MaxHP, 1.0, 0.0, 0.05, false);
+        const int32 ScaledHP = FMath::Max(1, FMath::RoundToInt(double(Def->MaxHP) * FMath::Max(0.05, DungeonHpScale)));
+        Vital->ConfigureAuthorityStats(ScaledHP, FMath::Max(0.05, DungeonDamageScale), 0.0, 0.05, false);
     }
     if (auto* Move = GetU01Movement())
     {
@@ -370,7 +377,8 @@ void AU08PvEMonster::ResetCleanAtHome(double Now)
     if (!HasAuthority()) return;
     StopMonsterHorizontal(this);
     const FU08MonsterArchetypeDef* Def = GetArchetypeDef();
-    const int32 FullHP = Def ? Def->MaxHP : 600;
+    const int32 BaseHP = Def ? Def->MaxHP : 600;
+    const int32 FullHP = FMath::Max(1, FMath::RoundToInt(double(BaseHP) * FMath::Max(0.05, DungeonHpScale)));
 
     if (Combat)
     {
@@ -384,7 +392,7 @@ void AU08PvEMonster::ResetCleanAtHome(double Now)
     }
     if (Vital)
     {
-        Vital->ConfigureAuthorityStats(FullHP, 1.0, 0.0, 0.05, false);
+        Vital->ConfigureAuthorityStats(FullHP, FMath::Max(0.05, DungeonDamageScale), 0.0, 0.05, false);
     }
     GetU01Movement()->ResetEncounterMotor();
     SetActorLocationAndRotation(HomeLocation, FRotator(0., HomeYaw, 0.), false, nullptr, ETeleportType::TeleportPhysics);
@@ -414,7 +422,7 @@ void AU08PvEMonster::HandleDefeatedAt(double Now)
     PvEAIState = uint8(EMonsterState::Defeated);
     if (State) State->SetServerState(EMonsterState::Defeated);
     const FU08MonsterArchetypeDef* Def = GetArchetypeDef();
-    RespawnAtSeconds = Now + (Def ? Def->RespawnSeconds : 20.);
+    RespawnAtSeconds = bManagedByU09Dungeon ? -1. : (Now + (Def ? Def->RespawnSeconds : 20.));
     ForceNetUpdate();
 }
 
@@ -526,7 +534,7 @@ void AU08PvEMonster::StepBeforeContacts(double At, const TFunction<FVector(AActo
 
     // Chase or Action
     AU01Character* Target = Cast<AU01Character>(CurrentTarget.Get());
-    if (!IsValidHostileTarget(Target) || SpawnDist > LeashCm)
+    if (!IsValidHostileTarget(Target) || (!bDisableLeashInDungeon && SpawnDist > LeashCm))
     {
         EnterReturnState(At);
         return;
@@ -538,7 +546,7 @@ void AU08PvEMonster::StepBeforeContacts(double At, const TFunction<FVector(AActo
     if (!bHasLOS)
     {
         if (LostLosSince < 0.) LostLosSince = At;
-        if (At - LostLosSince > 3.0)
+        if (!bDisableLeashInDungeon && At - LostLosSince > 3.0)
         {
             EnterReturnState(At);
             return;

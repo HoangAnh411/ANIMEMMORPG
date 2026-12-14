@@ -213,6 +213,8 @@ private:
     friend class AU06SparringArena;
     friend class UU08PvEWorldSubsystem;
     friend class AU08PvEMonster;
+    friend class UU09DungeonWorldSubsystem;
+    friend class AU09DungeonBoss;
     UPROPERTY(ReplicatedUsing=OnRep_Snapshot) FU02RepCombatSnapshot Snapshot;
     UPROPERTY(Replicated) FU06RepLoadout RepLoadout;
     UPROPERTY(Replicated) FU06RepResourceState RepResource;

@@ -2,6 +2,7 @@
 #include "U08PvEMonster.h"
 #include "U08PlayerProgressComponent.h"
 #include "U08PvETypes.h"
+#include "U09/U09DungeonWorldSubsystem.h"
 #include "U01/U01Character.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
@@ -228,6 +229,8 @@ void UU08PvEWorldSubsystem::RegisterPlayerPawn(AU01Character* Pawn)
 bool UU08PvEWorldSubsystem::ForSubject(const AActor* Subject)
 {
     if (!Subject || !Subject->GetWorld()) return false;
+    if (const auto* Dungeon = Subject->GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>(); Dungeon && Dungeon->IsDungeonActive())
+        return false;
     if (Subject->IsA<AU08PvEMonster>()) return true;
     const auto* PvE = Subject->GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>();
     return PvE && PvE->HasPvEContent() && Subject->IsA<AU01Character>() && !Subject->IsA<AU03Monster>();

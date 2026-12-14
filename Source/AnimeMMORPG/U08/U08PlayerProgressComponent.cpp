@@ -1,5 +1,6 @@
 #include "U08PlayerProgressComponent.h"
 #include "U08PvEWorldSubsystem.h"
+#include "U09/U09DungeonWorldSubsystem.h"
 #include "U01/U01Character.h"
 #include "U02/U02CombatComponent.h"
 #include "U02/U02VitalComponent.h"
@@ -264,15 +265,29 @@ void UU08PlayerProgressComponent::RequestClaimOverflowItem(const FString& ItemIn
 void UU08PlayerProgressComponent::ServerRequestInteract_Implementation()
 {
     if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+    {
+        if (auto* Dungeon = GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>(); Dungeon && Dungeon->IsDungeonActive())
+        {
+            if (Dungeon->HandlePlayerInteract(Char))
+                return;
+        }
         if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
             PvE->HandlePlayerInteract(Char);
+    }
 }
 
 void UU08PlayerProgressComponent::ServerRequestRespawn_Implementation()
 {
     if (AU01Character* Char = OwnerCharacter(); Char && GetWorld())
+    {
+        if (auto* Dungeon = GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>(); Dungeon && Dungeon->IsDungeonActive())
+        {
+            Dungeon->HandlePlayerRespawnRequest(Char);
+            return;
+        }
         if (auto* PvE = GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())
             PvE->HandlePlayerRespawn(Char);
+    }
 }
 
 void UU08PlayerProgressComponent::ServerRequestUpgradeSkill_Implementation(int32 SkillCode)

@@ -12,6 +12,8 @@
 #include "U08/U08PlayerProgressComponent.h"
 #include "U08/U08InventoryWidget.h"
 #include "U08/U08RespawnWidget.h"
+#include "U09/U09DungeonActors.h"
+#include "U09/U09DungeonWidgets.h"
 #include "U06/U06SparringArena.h"
 #include "EngineUtils.h"
 #include "U01AnimInstance.h"
@@ -200,6 +202,7 @@ void AU01PlayerController::PlayerTick(float DeltaTime)
     if (auto* ControlledCharacter = Cast<AU01Character>(GetPawn())) ControlledCharacter->SetControlLocked(bMotorLocked);
     if(PresentationPawn.Get()!=GetPawn()){ApplyPreferences();PresentationPawn=GetPawn();}
     SyncU08RespawnOverlay();
+    SyncU09Overlays();
 }
 
 void AU01PlayerController::UpdateCameraManager(float DeltaSeconds)
@@ -921,6 +924,37 @@ void AU01PlayerController::SyncU08RespawnOverlay()
             ApplyPlayingInputMode();
         }
     }
+}
+
+void AU01PlayerController::SyncU09Overlays()
+{
+    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer || bDungeonResultDismissed || !GetWorld()) return;
+    const AU09DungeonStateActor* FoundState = nullptr;
+    for (TActorIterator<AU09DungeonStateActor> It(GetWorld()); It; ++It)
+    {
+        if (*It) { FoundState = *It; break; }
+    }
+    const bool bShouldShow = FoundState && FoundState->Stage == EU09DungeonStage::Cleared && FoundState->SharedResult.bCleared;
+    if (bShouldShow)
+    {
+        if (!DungeonResultWidget) DungeonResultWidget = CreateWidget<UU09DungeonResultWidget>(this, UU09DungeonResultWidget::StaticClass());
+        if (DungeonResultWidget && !DungeonResultWidget->IsInViewport())
+        {
+            bShowMouseCursor = true;
+            DungeonResultWidget->RefreshUI();
+            DungeonResultWidget->AddToPlayerScreen(125);
+            SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(DungeonResultWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+        }
+    }
+}
+
+void AU01PlayerController::DismissU09DungeonResultOverlay()
+{
+    bDungeonResultDismissed = true;
+    if (DungeonResultWidget && DungeonResultWidget->IsInViewport())
+        DungeonResultWidget->RemoveFromParent();
+    if (ControlState != EU01ControlState::Playing) ResumePlaying();
+    else ApplyPlayingInputMode();
 }
 
 void AU01PlayerController::ServerSparringAction_Implementation(uint8 ActionKind, uint8 RuleSet)

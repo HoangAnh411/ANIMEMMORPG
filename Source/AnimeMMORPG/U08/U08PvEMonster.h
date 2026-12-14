@@ -57,10 +57,16 @@ public:
     UPROPERTY(Replicated)
     uint32 DeathGeneration = 0;
 
+    // U09 Dungeon scaling & ownership flags (zero effect on normal U08 world monsters).
+    bool bManagedByU09Dungeon = false;
+    bool bDisableLeashInDungeon = false;
+    double DungeonHpScale = 1.0;
+    double DungeonDamageScale = 1.0;
+
     // Authority configuration helper for programmatic spawns/tests.
     void InitializeArchetypeAuthority(const FString& InArchetypeId, const FString& InMobSpawnId);
 
-    const AnimeMMORPG::U08::FU08MonsterArchetypeDef* GetArchetypeDef() const;
+    virtual const AnimeMMORPG::U08::FU08MonsterArchetypeDef* GetArchetypeDef() const;
     AnimeMMORPG::U03::EMonsterState GetPvEState() const { return static_cast<AnimeMMORPG::U03::EMonsterState>(PvEAIState); }
     FVector GetHomeLocation() const { return HomeLocation; }
     double GetHomeYaw() const { return HomeYaw; }
@@ -68,19 +74,19 @@ public:
     bool IsDefeatedState() const { return GetPvEState() == AnimeMMORPG::U03::EMonsterState::Defeated; }
     AActor* GetCurrentTarget() const { return CurrentTarget.Get(); }
 
-    // Called exclusively by UU08PvEWorldSubsystem on server.
+    // Called exclusively by UU08PvEWorldSubsystem / UU09DungeonWorldSubsystem on server.
     void RecordDamageContributor(AActor* SourceActor, int32 Damage, double Now);
     const TMap<TWeakObjectPtr<AActor>, int32>& GetDamageContributors() const { return DamageContributors; }
     void ClearDamageContributors() { DamageContributors.Empty(); }
     void EnterReturnState(double Now);
-    void ResetCleanAtHome(double Now);
-    void HandleDefeatedAt(double Now);
+    virtual void ResetCleanAtHome(double Now);
+    virtual void HandleDefeatedAt(double Now);
     void ForceRespawnNow(double Now);
 
-    void StepBeforeContacts(double At, const TFunction<FVector(AActor*, double)>& Feet);
-    void StepAfterBarrier(double At);
+    virtual void StepBeforeContacts(double At, const TFunction<FVector(AActor*, double)>& Feet);
+    virtual void StepAfterBarrier(double At);
 
-private:
+protected:
     FVector HomeLocation = FVector::ZeroVector;
     double HomeYaw = 0.;
     bool bArchetypeConfigured = false;
@@ -94,9 +100,9 @@ private:
 
     UPROPERTY(Transient) TObjectPtr<UTextRenderComponent> NameplateComponent;
 
-    void ApplyArchetypeServerConfig();
-    void UpdateVisualsAndTelegraph();
-    AU01Character* FindBestAggroTarget(double At, const TFunction<FVector(AActor*, double)>& Feet) const;
-    bool IsValidHostileTarget(const AU01Character* Candidate) const;
-    int32 ChooseReadySkillSlot(double DistCm, double Now) const;
+    virtual void ApplyArchetypeServerConfig();
+    virtual void UpdateVisualsAndTelegraph();
+    virtual AU01Character* FindBestAggroTarget(double At, const TFunction<FVector(AActor*, double)>& Feet) const;
+    virtual bool IsValidHostileTarget(const AU01Character* Candidate) const;
+    virtual int32 ChooseReadySkillSlot(double DistCm, double Now) const;
 };

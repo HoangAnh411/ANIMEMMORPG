@@ -94,6 +94,8 @@ public:
     class UU08InventoryWidget* GetInventoryWidget() const { return InventoryWidget; }
     class UU06SkillScreenWidget* GetSkillScreenWidget() const { return SkillScreenWidget; }
     class UU08RespawnWidget* GetRespawnWidget() const { return RespawnWidget; }
+    class UU09DungeonResultWidget* GetDungeonResultWidget() const { return DungeonResultWidget; }
+    void DismissU09DungeonResultOverlay();
     UFUNCTION(Server, Reliable) void ServerSparringAction(uint8 ActionKind, uint8 RuleSet);
 private:
     friend struct FU04R1InputAccess;
@@ -110,7 +112,10 @@ private:
     UPROPERTY(Transient) TObjectPtr<class UU06SkillScreenWidget> SkillScreenWidget;
     UPROPERTY(Transient) TObjectPtr<class UU08InventoryWidget> InventoryWidget;
     UPROPERTY(Transient) TObjectPtr<class UU08RespawnWidget> RespawnWidget;
+    UPROPERTY(Transient) TObjectPtr<class UU09DungeonResultWidget> DungeonResultWidget;
+    bool bDungeonResultDismissed = false;
     void SyncU08RespawnOverlay();
+    void SyncU09Overlays();
     UPROPERTY(Transient) TObjectPtr<UU01SettingsSubsystem> Settings;
     AnimeMMORPG::U06::FExtendedPreferences ExtendedPrefs;
     UPROPERTY(Transient) TObjectPtr<UInputMappingContext> LocalMapping;
