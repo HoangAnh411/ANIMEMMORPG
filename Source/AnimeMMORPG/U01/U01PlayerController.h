@@ -28,6 +28,7 @@ public:
     virtual void SetupInputComponent() override;
     virtual void PlayerTick(float DeltaTime) override;
     virtual void UpdateCameraManager(float DeltaSeconds) override;
+    virtual void PawnLeavingGame() override;
 
     UPROPERTY(EditDefaultsOnly, Category="U01|Input") TObjectPtr<UInputMappingContext> MappingContext;
     // W,S,A,D order; one action per direction leaves rebind local to E.
@@ -96,6 +97,11 @@ public:
     class UU08RespawnWidget* GetRespawnWidget() const { return RespawnWidget; }
     class UU09DungeonResultWidget* GetDungeonResultWidget() const { return DungeonResultWidget; }
     void DismissU09DungeonResultOverlay();
+    class UU09PvPResultWidget* GetPvPResultWidget() const { return PvPResultWidget; }
+    void DismissU09PvPResultOverlay();
+    UFUNCTION(Server, Reliable) void ServerRequestPvPForfeit();
+    UFUNCTION(Server, Reliable) void ServerRequestPvPPrepBuild(uint8 NewSpec, const TArray<uint32>& NewSlots);
+    UFUNCTION(Server, Reliable) void ServerRequestReturnToHub();
     UFUNCTION(Server, Reliable) void ServerSparringAction(uint8 ActionKind, uint8 RuleSet);
 private:
     friend struct FU04R1InputAccess;
@@ -113,7 +119,9 @@ private:
     UPROPERTY(Transient) TObjectPtr<class UU08InventoryWidget> InventoryWidget;
     UPROPERTY(Transient) TObjectPtr<class UU08RespawnWidget> RespawnWidget;
     UPROPERTY(Transient) TObjectPtr<class UU09DungeonResultWidget> DungeonResultWidget;
+    UPROPERTY(Transient) TObjectPtr<class UU09PvPResultWidget> PvPResultWidget;
     bool bDungeonResultDismissed = false;
+    bool bPvPResultDismissed = false;
     void SyncU08RespawnOverlay();
     void SyncU09Overlays();
     UPROPERTY(Transient) TObjectPtr<UU01SettingsSubsystem> Settings;

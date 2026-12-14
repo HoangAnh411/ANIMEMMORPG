@@ -14,6 +14,9 @@
 #include "U08/U08RespawnWidget.h"
 #include "U09/U09DungeonActors.h"
 #include "U09/U09DungeonWidgets.h"
+#include "U09/U09PvPActors.h"
+#include "U09/U09PvPMatchSubsystem.h"
+#include "U09/U09PvPWidgets.h"
 #include "U06/U06SparringArena.h"
 #include "EngineUtils.h"
 #include "U01AnimInstance.h"
@@ -928,13 +931,13 @@ void AU01PlayerController::SyncU08RespawnOverlay()
 
 void AU01PlayerController::SyncU09Overlays()
 {
-    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer || bDungeonResultDismissed || !GetWorld()) return;
+    if (!IsLocalPlayerController() || GetNetMode() == NM_DedicatedServer || !GetWorld()) return;
     const AU09DungeonStateActor* FoundState = nullptr;
     for (TActorIterator<AU09DungeonStateActor> It(GetWorld()); It; ++It)
     {
         if (*It) { FoundState = *It; break; }
     }
-    const bool bShouldShow = FoundState && FoundState->Stage == EU09DungeonStage::Cleared && FoundState->SharedResult.bCleared;
+    const bool bShouldShow = !bDungeonResultDismissed && FoundState && FoundState->Stage == EU09DungeonStage::Cleared && FoundState->SharedResult.bCleared;
     if (bShouldShow)
     {
         if (!DungeonResultWidget) DungeonResultWidget = CreateWidget<UU09DungeonResultWidget>(this, UU09DungeonResultWidget::StaticClass());
@@ -945,6 +948,71 @@ void AU01PlayerController::SyncU09Overlays()
             DungeonResultWidget->AddToPlayerScreen(125);
             SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(DungeonResultWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
         }
+    }
+
+    const AU09PvPStateActor* FoundPvP = nullptr;
+    for (TActorIterator<AU09PvPStateActor> It(GetWorld()); It; ++It)
+    {
+        if (*It) { FoundPvP = *It; break; }
+    }
+    const bool bShowPvP = !bPvPResultDismissed && FoundPvP && FoundPvP->MatchState == EU09PvPMatchState::Finished && !FoundPvP->FighterResults.IsEmpty();
+    if (bShowPvP)
+    {
+        if (!PvPResultWidget) PvPResultWidget = CreateWidget<UU09PvPResultWidget>(this, UU09PvPResultWidget::StaticClass());
+        if (PvPResultWidget && !PvPResultWidget->IsInViewport())
+        {
+            bShowMouseCursor = true;
+            PvPResultWidget->RefreshUI();
+            PvPResultWidget->AddToPlayerScreen(126);
+            SetInputMode(FInputModeGameAndUI().SetWidgetToFocus(PvPResultWidget->TakeWidget()).SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
+        }
+    }
+}
+
+void AU01PlayerController::PawnLeavingGame()
+{
+    if (GetPawn() && UU09PvPMatchSubsystem::ShouldPreservePawnOnDisconnect(GetPawn()))
+    {
+        UnPossess();
+        return;
+    }
+    Super::PawnLeavingGame();
+}
+
+void AU01PlayerController::DismissU09PvPResultOverlay()
+{
+    bPvPResultDismissed = true;
+    if (PvPResultWidget && PvPResultWidget->IsInViewport())
+        PvPResultWidget->RemoveFromParent();
+    if (ControlState != EU01ControlState::Playing) ResumePlaying();
+    else ApplyPlayingInputMode();
+}
+
+void AU01PlayerController::ServerRequestPvPForfeit_Implementation()
+{
+    if (!HasAuthority() || !GetWorld()) return;
+    if (auto* PvP = GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+    {
+        PvP->RequestForfeitAuthority(Cast<AU01Character>(GetPawn()), GetWorld()->GetTimeSeconds());
+    }
+}
+
+void AU01PlayerController::ServerRequestPvPPrepBuild_Implementation(uint8 NewSpec, const TArray<uint32>& NewSlots)
+{
+    if (!HasAuthority() || !GetWorld()) return;
+    if (auto* PvP = GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+    {
+        FString Err;
+        PvP->TryApplyPrepBuildSwitch(Cast<AU01Character>(GetPawn()), static_cast<AnimeMMORPG::U06::ESpecTag>(NewSpec), NewSlots, Err);
+    }
+}
+
+void AU01PlayerController::ServerRequestReturnToHub_Implementation()
+{
+    if (!HasAuthority() || !GetWorld()) return;
+    if (auto* PvP = GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+    {
+        PvP->HandleReturnToHubRequest(Cast<AU01Character>(GetPawn()), GetWorld()->GetTimeSeconds());
     }
 }
 

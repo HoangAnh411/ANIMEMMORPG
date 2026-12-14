@@ -3,6 +3,7 @@
 #include "U08PlayerProgressComponent.h"
 #include "U08PvETypes.h"
 #include "U09/U09DungeonWorldSubsystem.h"
+#include "U09/U09PvPMatchSubsystem.h"
 #include "U01/U01Character.h"
 #include "U01/U01PlayerController.h"
 #include "U02/U02CombatComponent.h"
@@ -95,6 +96,7 @@ bool IsInSafeZoneAndOOC(const AU01Character* Pawn, double Now, FString& OutError
 bool IsBlockedByPvPOrActiveMatch(const AU01Character* Pawn)
 {
     if (!Pawn || !Pawn->Combat) return false;
+    if (UU09PvPMatchSubsystem::ForSubject(Pawn)) return true;
     const auto& Load = Pawn->Combat->GetU06Loadout();
     return Load.RuleSet == static_cast<uint8>(ERuleSet::PvP) || Load.bInActiveMatch;
 }
@@ -229,6 +231,8 @@ void UU08PvEWorldSubsystem::RegisterPlayerPawn(AU01Character* Pawn)
 bool UU08PvEWorldSubsystem::ForSubject(const AActor* Subject)
 {
     if (!Subject || !Subject->GetWorld()) return false;
+    if (const auto* PvP = Subject->GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>(); PvP && PvP->IsPvPWorldActive())
+        return false;
     if (const auto* Dungeon = Subject->GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>(); Dungeon && Dungeon->IsDungeonActive())
         return false;
     if (Subject->IsA<AU08PvEMonster>()) return true;

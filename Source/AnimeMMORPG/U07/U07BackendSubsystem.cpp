@@ -11,6 +11,11 @@
 #include "U08/U08PlayerProgressComponent.h"
 #include "U08/U08PvEMonster.h"
 #include "U08/U08PvEWorldSubsystem.h"
+#include "U09/U09DungeonActors.h"
+#include "U09/U09DungeonBoss.h"
+#include "U09/U09DungeonWorldSubsystem.h"
+#include "U09/U09PvPActors.h"
+#include "U09/U09PvPMatchSubsystem.h"
 #include "HttpModule.h"
 #include "Interfaces/IHttpRequest.h"
 #include "Interfaces/IHttpResponse.h"
@@ -1700,6 +1705,249 @@ void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
                 }
             }
         }
+        else if (Verb == TEXT("u09_srv_dungeon_info"))
+        {
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("U09SrvDungeonInfo"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            if (auto* Dungeon = World->GetSubsystem<UU09DungeonWorldSubsystem>())
+            {
+                Ev->SetStringField(TEXT("instance_id"), Dungeon->GetInstanceId());
+                Ev->SetNumberField(TEXT("mode"), static_cast<int32>(Dungeon->GetDungeonMode()));
+                Ev->SetNumberField(TEXT("stage"), static_cast<int32>(Dungeon->GetStage()));
+                Ev->SetBoolField(TEXT("boss_active"), Dungeon->IsBossEncounterActive());
+                Ev->SetNumberField(TEXT("wipe_count"), Dungeon->GetWipeCount());
+                Ev->SetNumberField(TEXT("revives_count"), Dungeon->GetRevivesCount());
+                Ev->SetStringField(TEXT("anchor"), Dungeon->GetCurrentAnchorId());
+                Ev->SetBoolField(TEXT("revive_active"), Dungeon->IsReviveActiveFor(nullptr));
+                if (AU09DungeonBoss* Boss = Dungeon->GetActiveBoss(); Boss && Boss->Vital)
+                {
+                    Ev->SetNumberField(TEXT("boss_hp"), Boss->Vital->GetSnapshot().HP);
+                    Ev->SetNumberField(TEXT("boss_max_hp"), Boss->Vital->GetSnapshot().MaxHP);
+                    Ev->SetBoolField(TEXT("boss_dead"), Boss->Vital->GetSnapshot().bDead);
+                }
+            }
+            TArray<TSharedPtr<FJsonValue>> PlayersArr;
+            for (const auto& Pair : ServerSessions)
+            {
+                if (!Pair.Key.IsValid() || !Pair.Value.bHydrated) continue;
+                auto PObj = MakeShared<FJsonObject>();
+                PObj->SetStringField(TEXT("name"), Pair.Value.Snapshot.Name);
+                PObj->SetStringField(TEXT("character_id"), Pair.Value.Snapshot.CharacterId);
+                PObj->SetNumberField(TEXT("xp"), Pair.Value.Snapshot.XP);
+                PObj->SetNumberField(TEXT("level"), Pair.Value.Snapshot.Level);
+                PObj->SetNumberField(TEXT("gold"), static_cast<double>(Pair.Value.Snapshot.GetGold()));
+                if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()))
+                {
+                    if (Pawn->Vital)
+                    {
+                        PObj->SetNumberField(TEXT("hp"), Pawn->Vital->GetSnapshot().HP);
+                        PObj->SetNumberField(TEXT("max_hp"), Pawn->Vital->GetSnapshot().MaxHP);
+                        PObj->SetBoolField(TEXT("dead"), Pawn->Vital->GetSnapshot().bDead);
+                    }
+                    if (Pawn->Progress)
+                    {
+                        PObj->SetNumberField(TEXT("bag_count"), Pawn->Progress->CountItemsInContainer(TEXT("bag")));
+                        PObj->SetNumberField(TEXT("overflow_count"), Pawn->Progress->CountItemsInContainer(TEXT("reward_overflow")));
+                    }
+                }
+                PlayersArr.Add(MakeShared<FJsonValueObject>(PObj));
+            }
+            Ev->SetArrayField(TEXT("players"), PlayersArr);
+            EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        }
+        else if (Verb == TEXT("u09_srv_dungeon_step") && Args.Num() >= 3)
+        {
+            const FString Action = Args[2];
+            auto* Dungeon = World->GetSubsystem<UU09DungeonWorldSubsystem>();
+            const double Now = World->GetTimeSeconds();
+            bool bHandled = false;
+            if (Dungeon)
+            {
+                if (Action == TEXT("start_run"))
+                {
+                    bHandled = Dungeon->StartDungeonRunAuthority(Now);
+                }
+                else if (Action == TEXT("clear_mobs"))
+                {
+                    AU01Character* CreditPawn = nullptr;
+                    for (const auto& Pair : ServerSessions)
+                    {
+                        if (Pair.Key.IsValid() && Pair.Value.bHydrated)
+                        {
+                            CreditPawn = Cast<AU01Character>(Pair.Key->GetPawn());
+                            if (CreditPawn) break;
+                        }
+                    }
+                    const TArray<TWeakObjectPtr<AU08PvEMonster>> MobsCopy = Dungeon->GetActiveRoomMobs();
+                    for (const auto& WMob : MobsCopy)
+                    {
+                        if (AU08PvEMonster* Mob = WMob.Get(); Mob && Mob->Vital && !Mob->Vital->GetSnapshot().bDead)
+                        {
+                            AnimeMMORPG::U02::FHitCandidate Hit;
+                            Hit.Id.Target = Mob->Vital->GetLife();
+                            Hit.RawDamage = 999999;
+                            Hit.TimestampSeconds = Now;
+                            Mob->Vital->ApplyResolvedModified(Hit, 1.0, 0.99, 1.0, 0.05, 0.0, CreditPawn);
+                        }
+                    }
+                    Dungeon->AfterBarrier(Now);
+                    bHandled = true;
+                }
+                else if (Action == TEXT("enter_boss"))
+                {
+                    bHandled = Dungeon->EnterBossRoomAuthority(Now);
+                }
+                else if (Action == TEXT("wipe_all"))
+                {
+                    for (const auto& Pair : ServerSessions)
+                    {
+                        if (Pair.Key.IsValid() && Pair.Value.bHydrated)
+                        {
+                            if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()); Pawn && Pawn->Vital && !Pawn->Vital->GetSnapshot().bDead)
+                            {
+                                AnimeMMORPG::U02::FHitCandidate Hit;
+                                Hit.Id.Target = Pawn->Vital->GetLife();
+                                Hit.RawDamage = 999999;
+                                Hit.TimestampSeconds = Now;
+                                Pawn->Vital->ApplyResolvedModified(Hit, 1.0, 0.99, 1.0, 0.05, 0.0, Dungeon->GetActiveBoss());
+                            }
+                        }
+                    }
+                    Dungeon->AfterBarrier(Now);
+                    bHandled = true;
+                }
+                else if (Action == TEXT("defeat_boss"))
+                {
+                    AU01Character* CreditPawn = nullptr;
+                    for (const auto& Pair : ServerSessions)
+                    {
+                        if (Pair.Key.IsValid() && Pair.Value.bHydrated)
+                        {
+                            if (auto* Pawn = Cast<AU01Character>(Pair.Key->GetPawn()); Pawn && Pawn->Vital && !Pawn->Vital->GetSnapshot().bDead)
+                            {
+                                CreditPawn = Pawn;
+                                break;
+                            }
+                        }
+                    }
+                    if (AU09DungeonBoss* Boss = Dungeon->GetActiveBoss(); Boss && Boss->Vital && !Boss->Vital->GetSnapshot().bDead)
+                    {
+                        AnimeMMORPG::U02::FHitCandidate Hit;
+                        Hit.Id.Target = Boss->Vital->GetLife();
+                        Hit.RawDamage = 999999;
+                        Hit.TimestampSeconds = Now;
+                        Boss->Vital->ApplyResolvedModified(Hit, 1.0, 0.99, 1.0, 0.05, 0.0, CreditPawn);
+                        Dungeon->AfterBarrier(Now);
+                        bHandled = true;
+                    }
+                }
+            }
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("U09SrvDungeonStep"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            Ev->SetStringField(TEXT("action"), Action);
+            Ev->SetBoolField(TEXT("ok"), bHandled);
+            if (Dungeon) Ev->SetNumberField(TEXT("stage"), static_cast<int32>(Dungeon->GetStage()));
+            EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        }
+        else if (Verb == TEXT("u09_srv_pvp_info"))
+        {
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("U09SrvPvPInfo"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            if (auto* PvP = World->GetSubsystem<UU09PvPMatchSubsystem>())
+            {
+                Ev->SetStringField(TEXT("instance_id"), PvP->GetInstanceId());
+                Ev->SetNumberField(TEXT("match_state"), static_cast<int32>(PvP->GetMatchState()));
+                Ev->SetNumberField(TEXT("pawn_count"), PvP->GetActivePvPPawnCount());
+                TArray<TSharedPtr<FJsonValue>> FightersArr;
+                for (int32 I = 0; I < 2; ++I)
+                {
+                    const auto* Slot = PvP->GetFighterSlot(I);
+                    if (!Slot || !Slot->bAssigned) continue;
+                    auto FObj = MakeShared<FJsonObject>();
+                    FObj->SetNumberField(TEXT("slot"), I);
+                    FObj->SetStringField(TEXT("character_id"), Slot->CharacterId);
+                    FObj->SetStringField(TEXT("name"), Slot->Name);
+                    FObj->SetBoolField(TEXT("disconnected"), Slot->bDisconnected);
+                    FObj->SetBoolField(TEXT("restored_pve"), Slot->bRestoredToPvE);
+                    if (AU01Character* Pawn = PvP->GetFighterPawn(I))
+                    {
+                        if (Pawn->Vital)
+                        {
+                            FObj->SetNumberField(TEXT("hp"), Pawn->Vital->GetSnapshot().HP);
+                            FObj->SetNumberField(TEXT("max_hp"), Pawn->Vital->GetSnapshot().MaxHP);
+                            FObj->SetBoolField(TEXT("dead"), Pawn->Vital->GetSnapshot().bDead);
+                            FObj->SetNumberField(TEXT("attack_factor"), Pawn->Vital->GetAttackFactor());
+                            FObj->SetNumberField(TEXT("defense"), Pawn->Vital->GetDefense());
+                        }
+                        if (Pawn->Combat)
+                        {
+                            FObj->SetNumberField(TEXT("rule_set"), Pawn->Combat->GetU06Loadout().RuleSet);
+                            FObj->SetNumberField(TEXT("spec_tag"), Pawn->Combat->GetU06Loadout().Spec);
+                            FObj->SetBoolField(TEXT("in_active_match"), Pawn->Combat->GetU06Loadout().bInActiveMatch);
+                        }
+                        if (Pawn->Progress)
+                        {
+                            FObj->SetNumberField(TEXT("eff_max_hp"), Pawn->Progress->GetSummary().EffectiveMaxHP);
+                        }
+                    }
+                    FightersArr.Add(MakeShared<FJsonValueObject>(FObj));
+                }
+                Ev->SetArrayField(TEXT("fighters"), FightersArr);
+            }
+            EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        }
+        else if (Verb == TEXT("u09_srv_pvp_step") && Args.Num() >= 3)
+        {
+            const FString Action = Args[2];
+            auto* PvP = World->GetSubsystem<UU09PvPMatchSubsystem>();
+            const double Now = World->GetTimeSeconds();
+            bool bHandled = false;
+            if (PvP)
+            {
+                if (Action == TEXT("advance_phase"))
+                {
+                    bHandled = PvP->AdvancePhaseForTestAuthority(Now);
+                }
+                else if (Action == TEXT("damage") && Args.Num() >= 6)
+                {
+                    const FString AttName = Args[3];
+                    const FString TgtName = Args[4];
+                    const int32 RawDmg = FCString::Atoi(*Args[5]);
+                    AU01Character* Att = nullptr;
+                    AU01Character* Tgt = nullptr;
+                    for (int32 I = 0; I < 2; ++I)
+                    {
+                        if (const auto* S = PvP->GetFighterSlot(I); S && S->bAssigned)
+                        {
+                            if (S->Name.Equals(AttName, ESearchCase::IgnoreCase) || S->CharacterId == AttName) Att = S->Pawn.Get();
+                            if (S->Name.Equals(TgtName, ESearchCase::IgnoreCase) || S->CharacterId == TgtName) Tgt = S->Pawn.Get();
+                        }
+                    }
+                    if (Att && Tgt && Att->Vital && Tgt->Vital && UU09PvPMatchSubsystem::CanDamage(Att, Tgt))
+                    {
+                        AnimeMMORPG::U02::FHitCandidate Hit;
+                        Hit.Id.Action.Source = Att->Vital->GetLife();
+                        Hit.Id.Target = Tgt->Vital->GetLife();
+                        Hit.RawDamage = RawDmg;
+                        Hit.TimestampSeconds = Now;
+                        const auto Res = Tgt->Vital->ApplyResolvedModified(Hit, Att->Vital->GetAttackFactor(), 0.99, 1.0, Att->Vital->GetBaseCritChance(), 0.0, Att);
+                        PvP->RecordConfirmedHitAuthority(Att, Tgt, Res, false);
+                        PvP->AfterBarrier(Now);
+                        bHandled = Res.bApplied;
+                    }
+                }
+            }
+            auto Ev = MakeShared<FJsonObject>();
+            Ev->SetStringField(TEXT("event"), TEXT("U09SrvPvPStep"));
+            Ev->SetStringField(TEXT("seq"), Seq);
+            Ev->SetStringField(TEXT("action"), Action);
+            Ev->SetBoolField(TEXT("ok"), bHandled);
+            if (PvP) Ev->SetNumberField(TEXT("match_state"), static_cast<int32>(PvP->GetMatchState()));
+            EmitStructuredEvent(TEXT("U07_SERVER_EVENT"), Ev);
+        }
         return;
     }
 
@@ -1950,6 +2198,101 @@ void UU07BackendSubsystem::PollNetTestCommands(UWorld* World)
                     break;
                 }
             }
+        }
+    }
+    else if (Verb == TEXT("u09_status") && LocalPC)
+    {
+        auto Ev = MakeShared<FJsonObject>();
+        Ev->SetStringField(TEXT("event"), TEXT("U09ClientStatus"));
+        Ev->SetStringField(TEXT("seq"), Seq);
+        Ev->SetStringField(TEXT("world"), World->GetMapName());
+        if (const auto* Pawn = Cast<AU01Character>(LocalPC->GetPawn()))
+        {
+            Ev->SetBoolField(TEXT("has_pawn"), true);
+            Ev->SetStringField(TEXT("character_id"), Pawn->U07Identity.CharacterId);
+            Ev->SetStringField(TEXT("location"), Pawn->GetActorLocation().ToString());
+            if (Pawn->Vital)
+            {
+                Ev->SetNumberField(TEXT("hp"), Pawn->Vital->GetSnapshot().HP);
+                Ev->SetNumberField(TEXT("max_hp"), Pawn->Vital->GetSnapshot().MaxHP);
+                Ev->SetBoolField(TEXT("dead"), Pawn->Vital->GetSnapshot().bDead);
+                Ev->SetNumberField(TEXT("attack_factor"), Pawn->Vital->GetAttackFactor());
+                Ev->SetNumberField(TEXT("defense"), Pawn->Vital->GetDefense());
+            }
+            if (Pawn->Combat)
+            {
+                const auto& L = Pawn->Combat->GetU06Loadout();
+                Ev->SetNumberField(TEXT("rule_set"), L.RuleSet);
+                Ev->SetNumberField(TEXT("profession"), L.Profession);
+                Ev->SetNumberField(TEXT("spec_tag"), L.Spec);
+                Ev->SetBoolField(TEXT("in_safe_zone"), L.bInSafeZone);
+                Ev->SetBoolField(TEXT("in_active_match"), L.bInActiveMatch);
+                TArray<TSharedPtr<FJsonValue>> Slots;
+                for (uint32 C : L.SlotCodes) Slots.Add(MakeShared<FJsonValueNumber>(static_cast<double>(C)));
+                Ev->SetArrayField(TEXT("slot_codes"), Slots);
+            }
+            if (Pawn->Progress)
+            {
+                const auto& S = Pawn->Progress->GetSummary();
+                Ev->SetNumberField(TEXT("level"), S.Level);
+                Ev->SetNumberField(TEXT("xp"), S.XP);
+                Ev->SetNumberField(TEXT("gold"), static_cast<double>(S.GoldBalance));
+                Ev->SetNumberField(TEXT("eff_max_hp"), S.EffectiveMaxHP);
+                Ev->SetNumberField(TEXT("bag_count"), Pawn->Progress->CountItemsInContainer(TEXT("bag")));
+                Ev->SetNumberField(TEXT("equipped_count"), Pawn->Progress->CountItemsInContainer(TEXT("equipped")));
+                Ev->SetNumberField(TEXT("overflow_count"), Pawn->Progress->CountItemsInContainer(TEXT("reward_overflow")));
+                Ev->SetStringField(TEXT("error_code"), Pawn->Progress->GetLastErrorBanner().ErrorCode);
+                Ev->SetStringField(TEXT("error_msg"), Pawn->Progress->GetLastErrorBanner().Message);
+                Ev->SetNumberField(TEXT("error_seq"), Pawn->Progress->GetLastErrorBanner().Sequence);
+            }
+        }
+        else
+        {
+            Ev->SetBoolField(TEXT("has_pawn"), false);
+        }
+        for (TActorIterator<AU09DungeonStateActor> It(World); It; ++It)
+        {
+            if (*It)
+            {
+                Ev->SetStringField(TEXT("dungeon_instance_id"), (*It)->InstanceId);
+                Ev->SetNumberField(TEXT("dungeon_stage"), static_cast<int32>((*It)->Stage));
+                Ev->SetBoolField(TEXT("dungeon_cleared"), (*It)->SharedResult.bCleared);
+                break;
+            }
+        }
+        for (TActorIterator<AU09PvPStateActor> It(World); It; ++It)
+        {
+            if (*It)
+            {
+                Ev->SetStringField(TEXT("pvp_instance_id"), (*It)->InstanceId);
+                Ev->SetNumberField(TEXT("pvp_match_state"), static_cast<int32>((*It)->MatchState));
+                break;
+            }
+        }
+        EmitStructuredEvent(TEXT("U07_CLIENT_EVENT"), Ev);
+    }
+    else if (Verb == TEXT("u09_pvp_prep_build") && Args.Num() >= 11 && LocalPC)
+    {
+        if (auto* U01PC = Cast<AU01PlayerController>(LocalPC))
+        {
+            const uint8 Spec = static_cast<uint8>(FCString::Atoi(*Args[2]));
+            TArray<uint32> Slots;
+            for (int32 I = 0; I < 8; ++I) Slots.Add(static_cast<uint32>(FCString::Atoi(*Args[3 + I])));
+            U01PC->ServerRequestPvPPrepBuild(Spec, Slots);
+        }
+    }
+    else if (Verb == TEXT("u09_pvp_forfeit") && LocalPC)
+    {
+        if (auto* U01PC = Cast<AU01PlayerController>(LocalPC))
+        {
+            U01PC->ServerRequestPvPForfeit();
+        }
+    }
+    else if (Verb == TEXT("u09_return_hub") && LocalPC)
+    {
+        if (auto* U01PC = Cast<AU01PlayerController>(LocalPC))
+        {
+            U01PC->ServerRequestReturnToHub();
         }
     }
 #endif

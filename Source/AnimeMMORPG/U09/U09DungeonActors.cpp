@@ -1,5 +1,6 @@
 #include "U09DungeonActors.h"
 #include "U09DungeonWorldSubsystem.h"
+#include "U09PvPMatchSubsystem.h"
 #include "U02/U02HurtboxComponent.h"
 #include "U02/U02VitalComponent.h"
 #include "Components/SceneComponent.h"
@@ -53,6 +54,10 @@ void AU09DungeonGateActor::BeginPlay()
         {
             Dungeon->RegisterGate(this);
         }
+        if (auto* PvP = GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+        {
+            PvP->RegisterGate(this);
+        }
     }
 }
 
@@ -63,6 +68,10 @@ void AU09DungeonGateActor::EndPlay(const EEndPlayReason::Type Reason)
         if (auto* Dungeon = GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>())
         {
             Dungeon->UnregisterGate(this);
+        }
+        if (auto* PvP = GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+        {
+            PvP->UnregisterGate(this);
         }
     }
     Super::EndPlay(Reason);

@@ -4,6 +4,7 @@
 #include "U08/U08PvEWorldSubsystem.h"
 #include "U09/U09DungeonWorldSubsystem.h"
 #include "U09/U09DungeonBoss.h"
+#include "U09/U09PvPMatchSubsystem.h"
 #include "ProfilingDebugging/CpuProfilerTrace.h"
 #include "U04/U04BFPSFixture.h"
 #include "U03/U03Encounter.h"
@@ -293,11 +294,13 @@ void UU02CollisionWorld::CollectHitCandidates(const FPending& P,TArray<FHitCandi
         if(EncounterPair&&!AU03Encounter::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
         const bool SparringPair=!EncounterPair&&(AU06SparringArena::ForSubject(P.Component->GetOwner())||AU06SparringArena::ForSubject(Shape->GetOwner()));
         if(SparringPair&&!AU06SparringArena::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
-        const bool DungeonPair=!EncounterPair&&!SparringPair&&(UU09DungeonWorldSubsystem::ForSubject(P.Component->GetOwner())||UU09DungeonWorldSubsystem::ForSubject(Shape->GetOwner()));
+        const bool PvPPair=!EncounterPair&&!SparringPair&&(UU09PvPMatchSubsystem::ForSubject(P.Component->GetOwner())||UU09PvPMatchSubsystem::ForSubject(Shape->GetOwner()));
+        if(PvPPair&&!UU09PvPMatchSubsystem::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
+        const bool DungeonPair=!EncounterPair&&!SparringPair&&!PvPPair&&(UU09DungeonWorldSubsystem::ForSubject(P.Component->GetOwner())||UU09DungeonWorldSubsystem::ForSubject(Shape->GetOwner()));
         if(DungeonPair&&!UU09DungeonWorldSubsystem::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
-        const bool PvEPair=!EncounterPair&&!SparringPair&&!DungeonPair&&(UU08PvEWorldSubsystem::ForSubject(P.Component->GetOwner())||UU08PvEWorldSubsystem::ForSubject(Shape->GetOwner()));
+        const bool PvEPair=!EncounterPair&&!SparringPair&&!PvPPair&&!DungeonPair&&(UU08PvEWorldSubsystem::ForSubject(P.Component->GetOwner())||UU08PvEWorldSubsystem::ForSubject(Shape->GetOwner()));
         if(PvEPair&&!UU08PvEWorldSubsystem::CanDamage(P.Component->GetOwner(),Shape->GetOwner()))continue;
-        if(!EncounterPair&&!SparringPair&&!DungeonPair&&!PvEPair&&Cast<AU01Character>(Shape->GetOwner())&&!bCharacterFixtureTargets && !DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==P.Component->GetOwner()&&E.Target.Get()==Shape->GetOwner())||(E.Actor.Get()==Shape->GetOwner()&&E.Target.Get()==P.Component->GetOwner());}))continue;
+        if(!EncounterPair&&!SparringPair&&!PvPPair&&!DungeonPair&&!PvEPair&&Cast<AU01Character>(Shape->GetOwner())&&!bCharacterFixtureTargets && !DefenseEnemies.ContainsByPredicate([&](const FDefenseEnemy& E){return (E.Actor.Get()==P.Component->GetOwner()&&E.Target.Get()==Shape->GetOwner())||(E.Actor.Get()==Shape->GetOwner()&&E.Target.Get()==P.Component->GetOwner());}))continue;
         if(H.AvailableFrom>P.Slice.EndSeconds)continue;
         const bool Continuous=Source->Previous.Life==Source->Current.Life&&Source->Previous.Epoch==Source->Current.Epoch
             &&H.Previous.Life==H.Current.Life&&H.Previous.Epoch==H.Current.Epoch&&H.Previous.Radius==H.Current.Radius;
@@ -392,8 +395,9 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
     }
     if(TargetVital&&SourceVital&&(AU03Encounter::ForSubject(SourceVital->GetOwner())||AU03Encounter::ForSubject(TargetVital->GetOwner()))&&!AU03Encounter::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
     if(TargetVital&&SourceVital&&(AU06SparringArena::ForSubject(SourceVital->GetOwner())||AU06SparringArena::ForSubject(TargetVital->GetOwner()))&&!AU06SparringArena::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
-    if(TargetVital&&SourceVital&&!AU03Encounter::ForSubject(SourceVital->GetOwner())&&!AU06SparringArena::ForSubject(SourceVital->GetOwner())&&(UU09DungeonWorldSubsystem::ForSubject(SourceVital->GetOwner())||UU09DungeonWorldSubsystem::ForSubject(TargetVital->GetOwner()))&&!UU09DungeonWorldSubsystem::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
-    if(TargetVital&&SourceVital&&!AU03Encounter::ForSubject(SourceVital->GetOwner())&&!AU06SparringArena::ForSubject(SourceVital->GetOwner())&&!UU09DungeonWorldSubsystem::ForSubject(SourceVital->GetOwner())&&!UU09DungeonWorldSubsystem::ForSubject(TargetVital->GetOwner())&&(UU08PvEWorldSubsystem::ForSubject(SourceVital->GetOwner())||UU08PvEWorldSubsystem::ForSubject(TargetVital->GetOwner()))&&!UU08PvEWorldSubsystem::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
+    if(TargetVital&&SourceVital&&!AU03Encounter::ForSubject(SourceVital->GetOwner())&&!AU06SparringArena::ForSubject(SourceVital->GetOwner())&&(UU09PvPMatchSubsystem::ForSubject(SourceVital->GetOwner())||UU09PvPMatchSubsystem::ForSubject(TargetVital->GetOwner()))&&!UU09PvPMatchSubsystem::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
+    if(TargetVital&&SourceVital&&!AU03Encounter::ForSubject(SourceVital->GetOwner())&&!AU06SparringArena::ForSubject(SourceVital->GetOwner())&&!UU09PvPMatchSubsystem::ForSubject(SourceVital->GetOwner())&&!UU09PvPMatchSubsystem::ForSubject(TargetVital->GetOwner())&&(UU09DungeonWorldSubsystem::ForSubject(SourceVital->GetOwner())||UU09DungeonWorldSubsystem::ForSubject(TargetVital->GetOwner()))&&!UU09DungeonWorldSubsystem::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
+    if(TargetVital&&SourceVital&&!AU03Encounter::ForSubject(SourceVital->GetOwner())&&!AU06SparringArena::ForSubject(SourceVital->GetOwner())&&!UU09PvPMatchSubsystem::ForSubject(SourceVital->GetOwner())&&!UU09PvPMatchSubsystem::ForSubject(TargetVital->GetOwner())&&!UU09DungeonWorldSubsystem::ForSubject(SourceVital->GetOwner())&&!UU09DungeonWorldSubsystem::ForSubject(TargetVital->GetOwner())&&(UU08PvEWorldSubsystem::ForSubject(SourceVital->GetOwner())||UU08PvEWorldSubsystem::ForSubject(TargetVital->GetOwner()))&&!UU08PvEWorldSubsystem::CanDamage(SourceVital->GetOwner(),TargetVital->GetOwner()))return false;
     if(!TargetCurrent||!TargetVital||!SourceVital||!TargetVital->IsAlive(C.Id.Target)||!SourceVital->IsAlive(C.Id.Action.Source)
         ||!FMath::IsFinite(SourceVital->GetAttackFactor())||SourceVital->GetAttackFactor()<0||!Ledger.ResolveHit(C))return false;
     using namespace AnimeMMORPG::U03;
@@ -485,6 +489,8 @@ bool UU02CollisionWorld::ResolveHit(const FHitCandidate& C)
             {DamageResults.Last().bInterrupted=true;DamageResults.Last().InterruptedAction=Interrupted;++TargetCombat->Snapshot.InterruptSequence;TargetCombat->Snapshot.InterruptedAction=Interrupted;TargetCombat->Snapshot.InterruptTime=C.TimestampSeconds;
                 for(TActorIterator<AU02NetworkState> N(GetWorld());N;++N)N->PresentAuthority(TargetCombat,Interrupted,C.TimestampSeconds,3);}
         }
+    if(auto* PvP=GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())
+        PvP->RecordConfirmedHitAuthority(SourceVital->GetOwner(),TargetVital->GetOwner(),Result,DamageResults.Last().bInterrupted);
     if(!Result.bDied && Defense==EDefense::Hit && TargetCombat && TargetCombat->Model)
     {
         using namespace AnimeMMORPG::U06;
@@ -661,6 +667,8 @@ void UU02CollisionWorld::CollectCurrent(double Through,TArray<FHitCandidate>& Ou
             if(EncPair)return AU03Encounter::CanDamage(Src,Tgt);
             const bool SparPair=AU06SparringArena::ForSubject(Src)||AU06SparringArena::ForSubject(Tgt);
             if(SparPair)return AU06SparringArena::CanDamage(Src,Tgt);
+            const bool PvPPair=UU09PvPMatchSubsystem::ForSubject(Src)||UU09PvPMatchSubsystem::ForSubject(Tgt);
+            if(PvPPair)return UU09PvPMatchSubsystem::CanDamage(Src,Tgt);
             const bool DungeonPair=UU09DungeonWorldSubsystem::ForSubject(Src)||UU09DungeonWorldSubsystem::ForSubject(Tgt);
             if(DungeonPair)return UU09DungeonWorldSubsystem::CanDamage(Src,Tgt);
             const bool PvEPair=UU08PvEWorldSubsystem::ForSubject(Src)||UU08PvEWorldSubsystem::ForSubject(Tgt);
@@ -824,6 +832,7 @@ void UU02CollisionWorld::DrainAt(double Now)
         TMap<FActionId,double> EndpointYaws;
         for(const auto& S:Sources)if(auto* C=S.Component.Get())if(C->Model)if(const auto* A=C->Model->Current())EndpointYaws.Add(A->Identity,A->Yaw);
         for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)E->BeforeContacts(Stop,EncounterFeet);
+        if(auto* PvP=GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())PvP->BeforeContacts(Stop);
         if(auto* Dungeon=GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>())Dungeon->BeforeContacts(Stop,EncounterFeet);
         if(auto* PvE=GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())PvE->BeforeContacts(Stop,EncounterFeet);
         // AI's final startup sample can change the newly active sword yaw. Re-collect
@@ -838,6 +847,30 @@ void UU02CollisionWorld::DrainAt(double Now)
         }
         // ALL models are at Stop and unfinalized. Each death/cutoff applies before the next
         // timestamp/source/event/hurtbox candidate. Callback-created endpoint events are re-collected.
+        UU09PvPMatchSubsystem* PvPAtStop=GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>();
+        TArray<FHitCandidate> PvPPreStopCands;
+        AU01Character* PvPFighterA=nullptr;
+        AU01Character* PvPFighterB=nullptr;
+        bool bPvPBothAliveAtStop=false;
+        if(PvPAtStop&&PvPAtStop->IsMatchActiveNow())
+        {
+            PvPFighterA=PvPAtStop->GetFighterPawn(0);
+            PvPFighterB=PvPAtStop->GetFighterPawn(1);
+            bPvPBothAliveAtStop=PvPFighterA&&PvPFighterB&&PvPFighterA->Vital&&PvPFighterB->Vital
+                &&!PvPFighterA->Vital->GetSnapshot().bDead&&!PvPFighterB->Vital->GetSnapshot().bDead;
+            if(bPvPBothAliveAtStop)
+            {
+                for(const auto& Hit:Candidates)
+                {
+                    if(Hit.TimestampSeconds==Stop)
+                    {
+                        const bool bAtoB=(Hit.Id.Action.Source.Pawn==PvPFighterA->NetworkPawnId&&Hit.Id.Target.Pawn==PvPFighterB->NetworkPawnId);
+                        const bool bBtoA=(Hit.Id.Action.Source.Pawn==PvPFighterB->NetworkPawnId&&Hit.Id.Target.Pawn==PvPFighterA->NetworkPawnId);
+                        if(bAtoB||bBtoA)PvPPreStopCands.Add(Hit);
+                    }
+                }
+            }
+        }
         for(;;)
         {
             bool Resolved=false;
@@ -846,6 +879,58 @@ void UU02CollisionWorld::DrainAt(double Now)
             Candidates.Empty();CollectCurrent(Stop,Candidates);
             if(Candidates.IsEmpty())break;
             if(!Resolved){for(const auto& Hit:Candidates)if(ResolveHit(Hit))Resolved=true;if(!Resolved)break;Candidates.Empty();CollectCurrent(Stop,Candidates);if(Candidates.IsEmpty())break;}
+        }
+        // U09-Q3: Equal-timestamp Simultaneous KO evaluation in L_U09_PvPArena (never affects non-PvP worlds or staggered timestamps).
+        if(bPvPBothAliveAtStop&&PvPAtStop&&PvPAtStop->IsMatchActiveNow())
+        {
+            const bool bDeadA=PvPFighterA->Vital->GetSnapshot().bDead;
+            const bool bDeadB=PvPFighterB->Vital->GetSnapshot().bDead;
+            if(bDeadA&&bDeadB)
+            {
+                PvPAtStop->MarkSimultaneousKOAuthority(Stop);
+            }
+            else if(bDeadA!=bDeadB)
+            {
+                AU01Character* DeadF=bDeadA?PvPFighterA:PvPFighterB;
+                AU01Character* LiveF=bDeadA?PvPFighterB:PvPFighterA;
+                for(const auto& Cand:PvPPreStopCands)
+                {
+                    if(Cand.Id.Action.Source.Pawn!=DeadF->NetworkPawnId||Cand.Id.Target.Pawn!=LiveF->NetworkPawnId)
+                        continue;
+                    if(Ledger.HasResolvedHit(Cand.Id))
+                        continue;
+                    double EffAtk=DeadF->Vital->GetAttackFactor();
+                    double Crit=DeadF->Vital->GetBaseCritChance();
+                    if(DeadF->Combat&&DeadF->Combat->Model)
+                    {
+                        EffAtk*=DeadF->Combat->Model->Effects().GetAttackMultiplier(Stop);
+                        Crit+=DeadF->Combat->Model->Effects().GetCritBonus(Stop);
+                    }
+                    AnimeMMORPG::U03::EDefense Def=AnimeMMORPG::U03::EDefense::Hit;
+                    double DefBonus=0.;
+                    if(LiveF->Combat&&LiveF->Combat->Model&&LiveF->Combat->Model->Time()==Stop)
+                    {
+                        Def=LiveF->Combat->Model->DefendAtBarrier(Cand.ToSource,Cand.AttackDirection,Cand.bBlockable,Cand.bParryable);
+                        DefBonus=LiveF->Combat->Model->Effects().GetDefenseBonus(Stop);
+                    }
+                    if(Def!=AnimeMMORPG::U03::EDefense::Parry)
+                    {
+                        const double Roll=FixtureCritRoll>=0?FixtureCritRoll:FMath::Min(double(FMath::FRand()),1.-DBL_EPSILON);
+                        const double BlockMul=(Def==AnimeMMORPG::U03::EDefense::Block)?0.30:1.0;
+                        const FDamageResult SimRes=LiveF->Vital->ApplyResolvedModified(Cand,EffAtk,Roll,BlockMul,Crit,DefBonus,DeadF);
+                        if(SimRes.bApplied)
+                        {
+                            DamageResults.Add({Cand,SimRes,Roll});
+                            PvPAtStop->RecordConfirmedHitAuthority(DeadF,LiveF,SimRes,false);
+                            if(SimRes.bDied)
+                            {
+                                PvPAtStop->MarkSimultaneousKOAuthority(Stop);
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
         }
         // Advance U06 DoTs/effects at committed barrier Stop before entity advance & completion.
         {
@@ -895,6 +980,7 @@ void UU02CollisionWorld::DrainAt(double Now)
             C->Publish(Stop);ObserveCombat(C);
         }
         for(TActorIterator<AU03Encounter> E(GetWorld());E;++E)E->AfterBarrier(Stop);
+        if(auto* PvP=GetWorld()->GetSubsystem<UU09PvPMatchSubsystem>())PvP->AfterBarrier(Stop);
         if(auto* Dungeon=GetWorld()->GetSubsystem<UU09DungeonWorldSubsystem>())Dungeon->AfterBarrier(Stop);
         if(auto* PvE=GetWorld()->GetSubsystem<UU08PvEWorldSubsystem>())PvE->AfterBarrier(Stop);
     }

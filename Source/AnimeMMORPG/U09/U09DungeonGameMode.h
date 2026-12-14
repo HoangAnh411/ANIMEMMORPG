@@ -13,6 +13,7 @@ class ANIMEMMORPG_API AU09DungeonGameMode : public AU03EncounterGameMode
 public:
     AU09DungeonGameMode();
 
+    virtual void BeginPlay() override;
     virtual void PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage) override;
     virtual void RestartPlayer(AController* Controller) override;
     virtual void CompleteU07PlayerHydration(APlayerController* PC, const FU07CharacterSnapshot& Snapshot) override;

@@ -9,10 +9,37 @@
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "Kismet/GameplayStatics.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 
 AU09DungeonGameMode::AU09DungeonGameMode()
 {
     // Inherits DefaultPawnClass (BP_U01Character), PlayerControllerClass (BP_U01Controller), HUDClass (AU03EncounterHUD).
+}
+
+void AU09DungeonGameMode::BeginPlay()
+{
+    Super::BeginPlay();
+    if (!HasAuthority()) return;
+
+    if (UGameInstance* GI = GetGameInstance())
+    {
+        if (UU07BackendSubsystem* U07 = GI->GetSubsystem<UU07BackendSubsystem>())
+        {
+            if (U07->IsServerPersistenceEnabled())
+            {
+                FString ServerAddr;
+                FString ServerRole = TEXT("dungeon");
+                FParse::Value(FCommandLine::Get(), TEXT("U09ServerAddress="), ServerAddr);
+                FParse::Value(FCommandLine::Get(), TEXT("U09ServerRole="), ServerRole);
+                if (!ServerAddr.IsEmpty())
+                {
+                    TArray<FString> ActiveIds;
+                    U07->RegisterServerInstance(ServerAddr, ServerRole, 16, ActiveIds, nullptr);
+                }
+            }
+        }
+    }
 }
 
 void AU09DungeonGameMode::PreLogin(const FString& Options, const FString& Address, const FUniqueNetIdRepl& UniqueId, FString& ErrorMessage)
