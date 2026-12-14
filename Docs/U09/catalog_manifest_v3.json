@@ -1,0 +1,482 @@
+{
+  "manifest_version": 3,
+  "backward_compatible_with_manifest_version": [1, 2],
+  "synced_from_source_commit": "d94dfee06b193cc88f3211a79eec1a3d92b5b9d8",
+  "notes": "Static read-only design catalog v3 for U07+U08+U09 Backend validation. Preserves 100% of U07 v1 and U08 v2 definitions while adding U09 Dungeon/PvP anchors, 5 Dungeon reward items, 2 Boss/Core archetypes, and read-only mode/reward profiles. Combat numbers live exclusively in UE C++.",
+  "account_limits": {
+    "max_active_characters_per_account": 4,
+    "username_min_len": 3,
+    "username_max_len": 24,
+    "password_min_len": 8,
+    "password_max_len": 128,
+    "character_name_min_len": 3,
+    "character_name_max_len": 20
+  },
+  "currencies": [
+    "gold"
+  ],
+  "containers": {
+    "equipped": {
+      "capacity": 8,
+      "uses_slot_index": true,
+      "slots": {
+        "0": "weapon",
+        "1": "head",
+        "2": "body",
+        "3": "hands",
+        "4": "legs",
+        "5": "boots",
+        "6": "accessory_1",
+        "7": "accessory_2"
+      }
+    },
+    "bag": {
+      "capacity": 80,
+      "uses_slot_index": true
+    },
+    "bank": {
+      "capacity": 160,
+      "uses_slot_index": true
+    },
+    "quest_bag": {
+      "capacity": null,
+      "uses_slot_index": false
+    },
+    "reward_overflow": {
+      "capacity": null,
+      "uses_slot_index": false,
+      "expires": false
+    }
+  },
+  "appearance_bounds": {
+    "cosmetic_only": true,
+    "combat_stat_impact": 0,
+    "body_preset": { "min": 0, "max": 2 },
+    "primary_tint_id": { "min": 0, "max": 7 },
+    "accent_tint_id": { "min": 0, "max": 7 },
+    "hair_preset": { "min": 0, "max": 3 }
+  },
+  "progression": {
+    "closed_test_level_cap": 10,
+    "schema_max_level": 50,
+    "skill_points_per_level_from_2": 1,
+    "balance_status": "PROVISIONAL_U09_WORKING_BASELINE",
+    "xp_to_next_level": {
+      "1": 100,
+      "2": 250,
+      "3": 450,
+      "4": 700,
+      "5": 1000,
+      "6": 1400,
+      "7": 1900,
+      "8": 2500,
+      "9": 3200
+    },
+    "skill_upgrade_rules": {
+      "default_rank": 1,
+      "max_rank": 3,
+      "point_cost_per_rank": 1,
+      "allow_free_respec": true,
+      "pve_only_rank_scaling": true
+    }
+  },
+  "respawn_anchors": {
+    "SAFE_HUB_DEFAULT": {
+      "map": "/Game/AnimeMMORPG/Maps/L_NetworkLab",
+      "fallback_pos_cm": { "x": 14000.0, "y": -1200.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "COMBAT_LAB_SAFE": {
+      "map": "/Game/AnimeMMORPG/Maps/L_CharacterCombatLab",
+      "fallback_pos_cm": { "x": 0.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U08_HUB_GATE": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U08_PvESlice",
+      "display_name": "Cổng Trung Tâm Tiền Đồn",
+      "fallback_pos_cm": { "x": -1800.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U08_FIELD_OUTPOST": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U08_PvESlice",
+      "display_name": "Trạm Tiền Đồn Hoang Dã",
+      "fallback_pos_cm": { "x": 4500.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U09_DUNGEON_START": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U09_DungeonSlice",
+      "display_name": "Sảnh Chuẩn Bị Hầm Ngục",
+      "fallback_pos_cm": { "x": -3600.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U09_DUNGEON_MID": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U09_DungeonSlice",
+      "display_name": "Tiền Sảnh Trước Phòng Boss",
+      "fallback_pos_cm": { "x": 1700.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U09_PVP_SPAWN_A": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U09_PvPArena",
+      "display_name": "Khoang Đấu Sĩ A",
+      "fallback_pos_cm": { "x": -1600.0, "y": 0.0, "z": 98.15, "yaw": 0.0 }
+    },
+    "U09_PVP_SPAWN_B": {
+      "map": "/Game/AnimeMMORPG/Maps/L_U09_PvPArena",
+      "display_name": "Khoang Đấu Sĩ B",
+      "fallback_pos_cm": { "x": 1600.0, "y": 0.0, "z": 98.15, "yaw": 180.0 }
+    }
+  },
+  "professions": {
+    "0": {
+      "code": "KiemVu",
+      "display_name": "Kiếm Vũ",
+      "playable": true,
+      "has_guard": true,
+      "has_parry": true,
+      "uses_ammo": false,
+      "starting_weapon_item_def_id": "WPN_KV_TRAIN_01",
+      "base_skills": [
+        { "code": 4001, "name": "KV_HuTram" },
+        { "code": 4002, "name": "KV_PhaThe" },
+        { "code": 4003, "name": "KV_TruyPhong" },
+        { "code": 4004, "name": "KV_PhanKiem" },
+        { "code": 4005, "name": "KV_LienTram" },
+        { "code": 4006, "name": "KV_HoanhTao" },
+        { "code": 4007, "name": "KV_ThoatThan" },
+        { "code": 4008, "name": "KV_PhaGiap" },
+        { "code": 4009, "name": "KV_KiemKhi" },
+        { "code": 4010, "name": "KV_ChanKiem" }
+      ],
+      "specs": {
+        "0": {
+          "code": "Base",
+          "replacements": [],
+          "default_slots": [4001, 4002, 4003, 4004, 4005, 4006, 4007, 4008]
+        },
+        "1": {
+          "code": "SpecA",
+          "display_name": "Phản Công",
+          "replacements": [
+            { "code": 4101, "name": "KV_NghichTram", "replaces_code": 4004 },
+            { "code": 4102, "name": "KV_DichBo", "replaces_code": 4003 }
+          ],
+          "default_slots": [4001, 4002, 4102, 4101, 4005, 4006, 4007, 4008]
+        },
+        "2": {
+          "code": "SpecB",
+          "display_name": "Truy Kích",
+          "replacements": [
+            { "code": 4201, "name": "KV_XungPhong", "replaces_code": 4004 },
+            { "code": 4202, "name": "KV_DoanMach", "replaces_code": 4007 }
+          ],
+          "default_slots": [4001, 4002, 4003, 4201, 4005, 4006, 4202, 4008]
+        }
+      }
+    },
+    "1": {
+      "code": "CoXa",
+      "display_name": "Cơ Xạ",
+      "playable": true,
+      "has_guard": false,
+      "has_parry": false,
+      "uses_ammo": true,
+      "starting_weapon_item_def_id": "WPN_CX_TRAIN_01",
+      "basic_attack_excluded_from_slots": { "code": 5000, "name": "CX_BanThuong" },
+      "base_skills": [
+        { "code": 5001, "name": "CX_XuyenGiap" },
+        { "code": 5002, "name": "CX_LienXa" },
+        { "code": 5003, "name": "CX_TruotLui" },
+        { "code": 5004, "name": "CX_BayGiamToc" },
+        { "code": 5005, "name": "CX_DanNo" },
+        { "code": 5006, "name": "CX_NapNhanh" },
+        { "code": 5007, "name": "CX_VungCam" },
+        { "code": 5008, "name": "CX_BayChoang" },
+        { "code": 5009, "name": "CX_BanChum" },
+        { "code": 5010, "name": "CX_DanChay" }
+      ],
+      "specs": {
+        "0": {
+          "code": "Base",
+          "replacements": [],
+          "default_slots": [5001, 5002, 5003, 5004, 5005, 5006, 5007, 5008]
+        },
+        "1": {
+          "code": "SpecA",
+          "display_name": "Cơ Động",
+          "replacements": [
+            { "code": 5101, "name": "CX_NhayBat", "replaces_code": 5008 },
+            { "code": 5102, "name": "CX_TapKichChay", "replaces_code": 5007 }
+          ],
+          "default_slots": [5001, 5002, 5003, 5004, 5005, 5006, 5102, 5101]
+        },
+        "2": {
+          "code": "SpecB",
+          "display_name": "Bẫy",
+          "replacements": [
+            { "code": 5201, "name": "CX_BayKep", "replaces_code": 5003 },
+            { "code": 5202, "name": "CX_VungMin", "replaces_code": 5002 }
+          ],
+          "default_slots": [5001, 5202, 5201, 5004, 5005, 5006, 5007, 5008]
+        }
+      }
+    }
+  },
+  "item_definitions": {
+    "WPN_KV_TRAIN_01": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [0],
+      "rarity": "common",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "WPN_CX_TRAIN_01": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [1],
+      "rarity": "common",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "MAT_SCRAP_IRON_01": {
+      "category": "material",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 999,
+      "bind_on_equip": false,
+      "tradable": true
+    },
+    "EQ_CHARM_TEST_01": {
+      "category": "equipment",
+      "equip_slot": 6,
+      "allowed_professions": [0, 1],
+      "rarity": "uncommon",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "QITEM_TOKEN_01": {
+      "category": "quest_item",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 99,
+      "bind_on_equip": false,
+      "tradable": false
+    },
+    "WPN_KV_IRON_02": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [0],
+      "rarity": "uncommon",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "WPN_CX_IRON_02": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [1],
+      "rarity": "uncommon",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_HEAD_01": {
+      "category": "equipment",
+      "equip_slot": 1,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_BODY_01": {
+      "category": "equipment",
+      "equip_slot": 2,
+      "allowed_professions": [0, 1],
+      "rarity": "uncommon",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_HANDS_01": {
+      "category": "equipment",
+      "equip_slot": 3,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_BOOTS_01": {
+      "category": "equipment",
+      "equip_slot": 5,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_CHARM_01": {
+      "category": "equipment",
+      "equip_slot": 6,
+      "allowed_professions": [0, 1],
+      "rarity": "uncommon",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "EQ_ELITE_RING_01": {
+      "category": "equipment",
+      "equip_slot": 6,
+      "allowed_professions": [0, 1],
+      "rarity": "rare",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": true
+    },
+    "MAT_MECH_CORE_01": {
+      "category": "material",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "uncommon",
+      "max_stack": 999,
+      "bind_on_equip": false,
+      "tradable": true
+    },
+    "MAT_ELITE_CORE_01": {
+      "category": "material",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "rare",
+      "max_stack": 999,
+      "bind_on_equip": false,
+      "tradable": true
+    },
+    "QITEM_MELEE_CORE_01": {
+      "category": "quest_item",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "common",
+      "max_stack": 99,
+      "bind_on_equip": false,
+      "tradable": false
+    },
+    "WPN_KV_U09_DUNGEON_03": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [0],
+      "rarity": "rare",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "WPN_CX_U09_DUNGEON_03": {
+      "category": "equipment",
+      "equip_slot": 0,
+      "allowed_professions": [1],
+      "rarity": "rare",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "EQ_U09_DUNGEON_BODY_01": {
+      "category": "equipment",
+      "equip_slot": 2,
+      "allowed_professions": [0, 1],
+      "rarity": "rare",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "EQ_U09_DUNGEON_CHARM_01": {
+      "category": "equipment",
+      "equip_slot": 6,
+      "allowed_professions": [0, 1],
+      "rarity": "rare",
+      "max_stack": 1,
+      "bind_on_equip": true,
+      "tradable": false
+    },
+    "MAT_DUNGEON_CORE_01": {
+      "category": "material",
+      "equip_slot": null,
+      "allowed_professions": [0, 1],
+      "rarity": "rare",
+      "max_stack": 999,
+      "bind_on_equip": false,
+      "tradable": true
+    }
+  },
+  "quest_definitions": {
+    "Q_U07_SMOKE_01": {
+      "kind": "u07_persistence_probe",
+      "repeatable": false,
+      "prereq_quest_id": null
+    },
+    "Q_U08_01": {
+      "kind": "u08_tutorial_movement",
+      "repeatable": false,
+      "prereq_quest_id": null
+    },
+    "Q_U08_02": {
+      "kind": "u08_tutorial_combat",
+      "repeatable": false,
+      "prereq_quest_id": "Q_U08_01"
+    },
+    "Q_U08_03": {
+      "kind": "u08_tutorial_defense",
+      "repeatable": false,
+      "prereq_quest_id": "Q_U08_02"
+    },
+    "Q_U08_04": {
+      "kind": "u08_tutorial_skills",
+      "repeatable": false,
+      "prereq_quest_id": "Q_U08_03"
+    },
+    "Q_U08_05": {
+      "kind": "u08_tutorial_equipment",
+      "repeatable": false,
+      "prereq_quest_id": "Q_U08_04"
+    },
+    "Q_U08_06": {
+      "kind": "u08_elite_coop",
+      "repeatable": false,
+      "prereq_quest_id": "Q_U08_05"
+    }
+  },
+  "monster_archetypes": {
+    "U08_MELEE": { "tier": "normal", "role": "melee", "skill_codes": [7001] },
+    "U08_RANGED": { "tier": "normal", "role": "ranged", "skill_codes": [7002] },
+    "U08_MOBILE": { "tier": "normal", "role": "mobile", "skill_codes": [7003, 7004] },
+    "U08_ELITE": { "tier": "elite", "role": "boss_lite", "skill_codes": [7005, 7006, 7007] },
+    "U09_BOSS_CORE_WARDEN": { "tier": "boss", "role": "boss", "skill_codes": [8001, 8002, 8003, 8004, 8005, 8006] },
+    "U09_BOSS_RESONANCE_CORE": { "tier": "mechanic_add", "role": "objective", "skill_codes": [] }
+  },
+  "dungeon_modes": {
+    "group4": {
+      "max_players": 4,
+      "hp_scale": 1.0,
+      "damage_scale": 1.0,
+      "stagger_scale": 1.0,
+      "clear_xp": 600,
+      "clear_gold": 250,
+      "core_material_qty": 2,
+      "grants_rare_equipment": true
+    },
+    "story_solo": {
+      "max_players": 1,
+      "hp_scale": 0.35,
+      "damage_scale": 0.65,
+      "stagger_scale": 0.4,
+      "clear_xp": 300,
+      "clear_gold": 120,
+      "core_material_qty": 1,
+      "grants_rare_equipment": false
+    }
+  },
+  "pvp_1v1_rewards": {
+    "win_xp": 80,
+    "draw_xp": 50,
+    "loss_xp": 30,
+    "forfeit_xp": 0
+  }
+}
