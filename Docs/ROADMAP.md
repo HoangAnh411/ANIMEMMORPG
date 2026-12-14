@@ -222,15 +222,17 @@ Bàn giao: vòng nhận mục tiêu → đánh → thưởng → chỉnh build �
 
 Phụ thuộc: U08.
 
-- [ ] U09.01 Mời/rời/giải tán tổ đội, instance và kết nối lại đúng phiên.
-- [ ] U09.02 Dungeon 15–20 phút: nhóm quái, tinh anh, boss ba cơ chế; không bắt buộc nghề chưa có.
-- [ ] U09.03 Cứu đồng đội, checkpoint, wipe/reset và thưởng cá nhân đúng một lần.
-- [ ] U09.04 Bản cốt truyện một người, chỉnh encounter/phần thưởng.
-- [ ] U09.05 Ghép 1v1 không xếp hạng, chuẩn hóa build, cấm đồ ngoài trận.
-- [ ] U09.06 Bắt đầu/kết thúc/hòa/chết đồng thời/bỏ trận/reconnect.
-- [ ] U09.07 Ngăn buff/chỉ số PvE lọt vào PvP; bảng kết quả dễ hiểu.
+**Trạng thái hiện hành: U09 ĐÃ KHÉP TRÊN `origin/main` (2026-12-14)** trên source kiểm chứng `aae6bc8a231b3665c6c36cf19e7127db4853e0b5` (`192/192` Automation PASS gồm `177/177` U00–U08 + `15/15` U09, `25/25` Backend Unit Tests PASS với `0` warnings dưới `-W error`, Live E2E `E2E-13` `4/4` cổng PASS với 4-client Dungeon thật & 2-client PvP 1v1 thật / `18` giao dịch SQLite WAL `committed` / `144` bút toán ledger / `0` rò rỉ bí mật trên `33` tệp, Package Win64 `48` tệp `1.049,92 MB` + `6/6` Map Smoke PASS gồm `L_U09_DungeonSlice.umap` & `L_U09_PvPArena.umap`). **U10 chưa bắt đầu.** [Quyết định U09](U09/DECISIONS.md) · [Hợp đồng U09](U09/CONTRACTS.md) · [Hồ sơ khép U09](U09/CLOSURE.md)
 
-Cổng: bốn client hoàn thành dungeon, thưởng đúng; mọi trận 1v1 kết thúc và trả nhân vật về trạng thái hợp lệ.
+- [x] U09.01 Mời/rời/giải tán tổ đội, instance và kết nối lại đúng phiên — Đạt (`U09-A1` `1b92e42c`: `Backend/U07/coordination.py` `U09CoordinationService` Party `1..4`/Instance Registry/Join Ticket `v1` + `T_U09_B02..B08`; `U09-C1` client #3 reconnect vào đúng instance đang dở). [REPORT-A1](U09/REPORT-A1.md) · [REPORT-C](U09/REPORT-C.md)
+- [x] U09.02 Dungeon 15–20 phút: nhóm quái, tinh anh, boss ba cơ chế; không bắt buộc nghề chưa có — Đạt (`U09-B` `24222c7c`: bản đồ `L_U09_DungeonSlice.umap` LFS `82.669 B`, 3 chặng nhóm quái/Tinh Anh/Boss `AU09DungeonBoss` `U09_BOSS_CORE_WARDEN` 3 cơ chế + Thanh Thế, vượt qua với mọi tổ hợp `Kiếm Vũ`/`Cơ Xạ`, `BossThreeMechanicsAndBothClasses` & `U09-C1`). [REPORT-B](U09/REPORT-B.md)
+- [x] U09.03 Cứu đồng đội, checkpoint, wipe/reset và thưởng cá nhân đúng một lần — Đạt (`U09-B` + `U09-C1`: cứu `5 s` hồi `30% HP` bị ngắt khi dính đòn & khóa cứu khi giao tranh Boss, checkpoint nội bộ, Wipe/Reset sạch Boss & phòng, thưởng cá nhân gắn `IdempotencyKey` + `reward_overflow` chống mất/nhân đồ; `Revive5sInterruptAndBossLock`, `WipeResetCleanAndIdempotentClear`). [REPORT-B](U09/REPORT-B.md) · [CLOSURE](U09/CLOSURE.md)
+- [x] U09.04 Bản cốt truyện một người, chỉnh encounter/phần thưởng — Đạt (`U09-B` + `U09-C2`: chế độ `StorySolo` tái dùng `L_U09_DungeonSlice` với hệ số Boss `6.300 HP` và thưởng `300 XP / 120 Gold / 1 Core`; `StorySoloScalingAndLowerReward`). [REPORT-B](U09/REPORT-B.md) · [REPORT-C](U09/REPORT-C.md)
+- [x] U09.05 Ghép 1v1 không xếp hạng, chuẩn hóa build, cấm đồ ngoài trận — Đạt (`U09-A1` + `U09-C`: hàng chờ FIFO không xếp hạng `T_U09_B05`, bản đồ `L_U09_PvPArena.umap` LFS `61.933 B`, chuẩn hóa `1.000 HP`, khóa `ERR_FORBIDDEN_IN_PVP`, build tạm trong pha chuẩn bị `PvPPrepBuildTempAndZeroPvELeak`, kiểm chứng `U09-C3`). [REPORT-C](U09/REPORT-C.md)
+- [x] U09.06 Bắt đầu/kết thúc/hòa/chết đồng thời/bỏ trận/reconnect — Đạt (`U09-C` `aae6bc8a`: đủ nhánh KO/Hòa hết giờ/Chết đồng thời `U09-Q3`/Bỏ trận/Bảo toàn Pawn dễ tổn thương khi disconnect & reclaim chính xác Pawn `750 HP` khi reconnect ở `U09-C3`; `PvPOutcomeKOAndTimeoutDrawWin`, `PvPSimultaneousKOAndForfeit`, `PvPDisconnectVulnerableAndReconnect`). [REPORT-C](U09/REPORT-C.md)
+- [x] U09.07 Ngăn buff/chỉ số PvE lọt vào PvP; bảng kết quả dễ hiểu — Đạt (`U09-A1` + `U09-C`: 4 lớp cô lập PvE ↔ PvP, `ScrubAllEffectsAndResetForPvP`, trả đúng trạng thái PvE `1.380 HP` & `build_revision` `[2,2]` ở `U09-C3`, bảng kết quả thuần C++ `UU09DungeonResultWidget` & `UU09PvPResultWidget`; `PreMatchScrubAndValidPvEStateRestore`, `ResultWidgetsPvPAndDungeon`). [CLOSURE](U09/CLOSURE.md)
+
+Cổng: bốn client hoàn thành dungeon, thưởng đúng; mọi trận 1v1 kết thúc và trả nhân vật về trạng thái hợp lệ. **ĐẠT** (`E2E-13` `4/4` GATES PASS với 4-client Dungeon + 2-client PvP 1v1 + `0` rò rỉ bí mật, `192/192` Automation PASS, `25/25` Backend PASS, Package + `6/6` Smoke PASS).
 
 ### U10 — Bản thử kín & Nhịp dừng Art 1 (Art Vertical Slice)
 
